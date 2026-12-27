@@ -257,8 +257,18 @@ def main() -> None:
     e.add_argument("--prompt", required=True)
     e.add_argument("--out", required=True)
     e.set_defaults(fn=cmd_edit)
+    s = sub.add_parser("serve", help="本地网页画布(可视化入口,跨 agent 通用;CLI 仍是编排接口)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8765)
+    s.set_defaults(fn=cmd_serve)
     args = ap.parse_args()
     args.fn(args)
+
+
+def cmd_serve(args: argparse.Namespace) -> None:
+    from .serve import serve
+
+    serve(args.host, args.port)
 
 
 if __name__ == "__main__":

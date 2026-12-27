@@ -37,6 +37,8 @@ agent 会调 `layerize edit <层.png> --prompt "…" --out edited.png`，严格�
 **第 5 步 · 拿产物。** `layers.psd` 可进 Photoshop/Krita 继续编辑；`composite.png` 是合成预览。
 
 > 提示：不装 pip 包也行，agent 可用 `PYTHONPATH=src python -m layerize.cli run …` 源码直跑。云补全/云编辑需在 `.env` 配 `MODELSCOPE_TOKEN`（见下文「云端令牌」）。
+>
+> 想要**可视化、可点击**的画布（而非命令行）：`layerize serve` 起一个本地网页（默认 `http://127.0.0.1:8765`），浏览器打开即可选图/分层/点层编辑。它跨 agent 通用，不依赖某个 agent 的私有渲染器。
 
 ## 1. 安装
 
