@@ -10,6 +10,34 @@
 
 *一张扁平图进来，拆成前景层+背景层，背景洞自动补全，合成回去≈原图。下面教你怎么跑。*
 
+## 在 agent 里用：生图 → 分层 → 编辑（新手逐步）
+
+先说清一个常见误解：**layerize 是命令行工具，没有「点击图片就触发」的界面**。它的正确触发方式是**对话触发**——你在 agent（WorkBuddy/Codex/任意编排器）会话里，用一句话让 agent 替你跑它，agent 再把结果渲染到画布给你看。想要真·「点图即跑」需要另加一个小 GUI/文件监听器，目前不在范围内。
+
+**第 1 步 · 生图。** 用任意生图模型 / vibe coding 产出一张扁平图，记下它的路径（例：`~/generated-images/猫举牌.png`）。
+
+**第 2 步 · 让 agent 分层。** 在会话里直接说（示例提示词，可照抄）：
+
+> 用 layerize 把这张图拆成图层：`<图片路径>`，输出到 `/tmp/demo`，补全用 auto。跑完读 report.json 告诉我四判据是否绿，并把 composite.png 和各个图层渲染给我看。
+
+agent 会执行等价的命令：
+
+```bash
+layerize run <图片路径> --out /tmp/demo --fill auto
+```
+
+**第 3 步 · 验收与查看。** agent 读 `report.json`：exit 0=全绿；exit 1=降级（留洞/判据未绿，勿重试）；exit 2=硬失败。然后它把 `composite.png` 与各图层**渲染到可视化画布/预览面板**，你不用懂 CLI 也能验收。
+
+**第 4 步 · 改一层。** 想改主体或换文字，继续对 agent 说：
+
+> 把前景层木牌上的文字改成 HELLO，其余保持不变。
+
+agent 会调 `layerize edit <层.png> --prompt "…" --out edited.png`，严格只改层内、层外不动。
+
+**第 5 步 · 拿产物。** `layers.psd` 可进 Photoshop/Krita 继续编辑；`composite.png` 是合成预览。
+
+> 提示：不装 pip 包也行，agent 可用 `PYTHONPATH=src python -m layerize.cli run …` 源码直跑。云补全/云编辑需在 `.env` 配 `MODELSCOPE_TOKEN`（见下文「云端令牌」）。
+
 ## 1. 安装
 
 ```bash

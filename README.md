@@ -49,6 +49,8 @@ layerize run 你的图.png --out runs/demo --fill auto
 
 ## 在 agent 里怎么用
 
+> 注意：layerize 是**对话触发**（你对 agent 说一句话，它替你跑 CLI 并把结果渲染到画布），不是「点击图片触发」。新手逐步的「生图→分层→编辑」走查见 [GETTING_STARTED · 在 agent 里用](docs/GETTING_STARTED.md#在-agent-里用生图--分层--编辑新手逐步)。
+
 layerize 是纯 CLI + 机器可读输出，天然适合被 agent 编排：
 
 ```bash
