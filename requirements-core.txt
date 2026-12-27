@@ -1,0 +1,7 @@
+# 核心依赖(验收/封装/合成;零 GPU)
+# 为什么不用标准库:PSD 二进制封装与数值合成无标准库等价物
+numpy>=1.26
+pillow>=10.0
+psd-tools>=1.9
+# 为什么不用标准库:云端补全槽位走 OpenAI 兼容 multipart HTTP,urllib 手编 multipart 易错
+requests>=2.31

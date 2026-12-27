@@ -1,0 +1,8 @@
+# 本地抠图槽位依赖(BiRefNet;CPU 可跑)
+# 为什么不用核心依赖替代:抠图模型推理无纯 Python 等价物
+torch>=2.2
+torchvision>=0.17
+transformers>=4.40
+einops
+kornia
+timm

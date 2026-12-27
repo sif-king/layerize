@@ -1,0 +1,3 @@
+# 本地补全后端:cv2(Telea 回退,无权重)+ LaMa(开权重神经 inpaint,本地默认后端)
+# LaMa 权重不入库:hf-mirror.com/opencv/inpainting_lama(inpainting_lama_2025jan.onnx,92.6MB)→ models/lama/
+opencv-python-headless>=4.9

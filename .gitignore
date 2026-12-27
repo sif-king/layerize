@@ -1,0 +1,22 @@
+# 模型权重与第三方代码目录(安装命令见 docs/DESIGN.md;权重不入库)
+models/
+
+# 运行产物(run 目录/验收输出/PSD 产物)
+runs/
+out/
+*.psd
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# 系统
+.DS_Store
+
+# 本地密钥(云端点令牌等;绝不入库、绝不进日志)
+.env

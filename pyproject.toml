@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layerize"
+version = "0.6.0"
+description = "把任意生图模型的扁平图变成带验收门的可编辑图层栈:RGBA 图层 + 分层 PSD + 数值验收报告"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [{ name = "sifa" }]
+keywords = ["image", "layer", "matting", "psd", "inpainting", "agent"]
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "psd-tools>=1.9",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+# 本地抠图槽位(BiRefNet,CPU 可跑);权重不入库,下载见 scripts/download_models.py
+matting = [
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "transformers>=4.40",
+    "einops",
+    "kornia",
+    "timm",
+]
+# 本地补全后端:cv2(Telea 回退)+ LaMa 神经 inpaint
+fill = ["opencv-python-headless>=4.9"]
+# 开发/自测
+dev = ["pytest"]
+
+[project.scripts]
+layerize = "layerize.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
