@@ -1,8 +1,9 @@
 """本地网页画布(layerize serve):miora/Ardot 式无限画布,自包含无外部库。
 
+嵌套模型:画板可包含多个子元素;元素可在画板间拖拽(re-parent),拖出画板自动成新画板。
+图层面板两级展示(画板→子元素)。拖动实时对齐参考线。
 无限画布:画板自由定位 + 拖拽平移 + 滚轮缩放(围绕光标) + 双击大图预览。
-选中/悬浮高亮 + 每画板操作栏 + 图层面板 + 撤销/重做 + 能力门控。
-后端 subprocess/引擎调同一套逻辑。
+选中/悬浮高亮 + 每画板操作栏 + 撤销/重做 + 能力门控。后端 subprocess/引擎调同一套逻辑。
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ _HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <title>layerize · 图层画布</title>
 <style>
 :root{--bg:#1b1b1e;--panel:#232326;--panel2:#2c2c30;--line:#3a3a3f;--text:#e4e4e7;
---muted:#9b9ba3;--blue:#3b82f6;--green:#22c55e;}
+--muted:#9b9ba3;--blue:#3b82f6;--green:#22c55e;--rose:#f43f5e;}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--text);display:flex;flex-direction:column;
@@ -37,8 +38,6 @@ border-bottom:1px solid var(--line);flex-wrap:wrap;}
 border-radius:7px;padding:5px 11px;font-size:12.5px;cursor:pointer}
 .btn:hover{background:#37373c}.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 .btn:disabled{opacity:.45;cursor:default}
-.tgl{display:flex;gap:5px;align-items:center;color:var(--muted);font-size:12.5px;cursor:pointer}
-.tgl input{accent-color:var(--blue)}
 .zoom{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
 .zoom button{background:var(--panel2);border:0;color:var(--text);width:26px;cursor:pointer}
 .zoom span{min-width:46px;text-align:center;font-size:12px;color:var(--muted)}
@@ -49,6 +48,10 @@ background:repeating-conic-gradient(#232326 0% 25%,#1b1b1e 0% 50%) 50%/26px 26px
 .stage.grabbing{cursor:grabbing}
 .world{position:absolute;left:0;top:0;transform-origin:0 0;}
 .hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);pointer-events:none}
+/* 对齐参考线 */
+.guide{position:absolute;background:var(--rose);z-index:9;pointer-events:none}
+.guide.v{width:1px;top:-100000px;height:200000px}
+.guide.h{height:1px;left:-100000px;width:200000px}
 /* 画板 */
 .ab{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:10px;}
 .ab .head{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:12px;color:var(--muted);
@@ -58,14 +61,26 @@ border-bottom:1px solid var(--line);border-radius:10px 10px 0 0;}
 .ab .img{padding:10px;display:flex;justify-content:center;background:
 repeating-conic-gradient(#2a2a2e 0% 25%,#232326 0% 50%) 50%/14px 14px;border-radius:0 0 10px 10px;}
 .ab .img img{max-width:320px;max-height:320px;display:block;cursor:zoom-in}
+/* 子元素网格(re-parent 容器) */
+.items{display:flex;flex-wrap:wrap;gap:8px;padding:10px;background:
+repeating-conic-gradient(#2a2a2e 0% 25%,#232326 0% 50%) 50%/14px 14px;border-radius:0 0 10px 10px;}
+.item{position:relative;width:120px;border:1px solid var(--line);border-radius:7px;overflow:hidden;
+background:#2a2a2e;cursor:grab}
+.item img{width:100%;height:90px;object-fit:contain;display:block}
+.item .inm{font-size:11px;color:var(--muted);text-align:center;padding:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item.selitem{outline:2px solid var(--green)}
 .ab:hover{border-color:#5a5a62}
 .ab.sel{outline:2px solid var(--green);border-color:transparent}
+.ab.droptarget{outline:2px dashed var(--blue)}
 .opbar{position:absolute;left:50%;transform:translateX(-50%);bottom:-40px;display:none;gap:2px;
 background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:4px;z-index:5;white-space:nowrap}
 .ab.sel .opbar,.ab:hover .opbar{display:flex}
 .opbar button{background:transparent;border:0;color:var(--text);font-size:12px;padding:5px 8px;
 border-radius:6px;cursor:pointer}
 .opbar button:hover{background:#3a3a40}.opbar button:disabled{opacity:.4}
+/* 拖拽跟随克隆 */
+#ghost{position:fixed;z-index:80;pointer-events:none;opacity:.85;width:110px;display:none}
+#ghost img{width:100%;border:1px solid var(--blue);border-radius:7px;background:#2a2a2e}
 .minimap{position:fixed;left:16px;bottom:16px;width:170px;height:110px;background:var(--panel);
 border:1px solid var(--line);border-radius:10px;z-index:8;overflow:hidden}
 .minimap .mm{position:absolute;background:var(--blue);opacity:.45;border-radius:2px;cursor:pointer}
@@ -79,6 +94,7 @@ border:1px solid var(--line);border-radius:12px;padding:8px;z-index:9;display:no
 .lp.open{display:block}
 .lp .li{display:flex;gap:8px;align-items:center;padding:6px;border-radius:7px;cursor:pointer}
 .lp .li:hover{background:var(--panel2)}.lp .li.sel{background:#31313a}
+.lp .li.child{margin-left:26px}
 .lp .th{width:30px;height:30px;border-radius:5px;overflow:hidden;flex:none;background:#2a2a2e}
 .lp .th img{max-width:100%;max-height:100%}
 .lp .nm{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -92,7 +108,7 @@ flex-direction:column;align-items:center;justify-content:center;gap:12px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:70;display:flex;align-items:center;justify-content:center}
 .modal[hidden]{display:none}
 .mbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:320px;display:flex;flex-direction:column;gap:10px}
-.mbox input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px}
+.mbox input,.mbox select{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px}
 .mrow{display:flex;gap:8px;justify-content:flex-end}
 .spin{width:36px;height:36px;border:4px solid rgba(255,255,255,.2);border-top-color:var(--blue);
 border-radius:50%;animation:sp .9s linear infinite}
@@ -109,11 +125,12 @@ input[type=file]{display:none}
 </div>
 <div class="capnote" id="capnote" hidden></div>
 <div class="stage" id="stage"><div class="world" id="world"></div>
- <div class="hint" id="hint">上传图片后点「拆分图层」;拖拽平移、滚轮缩放、双击看大图</div></div>
+ <div class="hint" id="hint">上传图片后点「拆分图层」;元素可拖入其他画板;拖拽平移、滚轮缩放、双击看大图</div></div>
 <div class="minimap" id="minimap" hidden></div>
 <div class="fab"><button id="btLayers" title="图层">▤</button><span class="pct" id="fpct">100%</span></div>
 <div class="lp" id="lp"></div>
 <div class="lightbox" id="lightbox" hidden><img id="lbimg"></div>
+<div id="ghost"><img></div>
 <input type="file" id="file" accept="image/*">
 <div class="modal" id="modal" hidden><div class="mbox">
  <div id="mtext" style="font-size:13px"></div>
@@ -140,14 +157,14 @@ input[type=file]{display:none}
  <div id="ltxt">处理中…</div><div id="ltime" style="color:var(--muted);font-size:12px">0s</div></div>
 <script>
 const $=id=>document.getElementById(id);
-let boards=[],sel=-1,zoom=1,panX=60,panY=60,undoS=[],redoS=[],imgData=null,lastRun=null,timer=null,caps={};
-/* 自定义弹窗(webview 里原生 confirm/prompt 不可靠) */
+let _uid=0;const uid=()=>"n"+(++_uid);
+let boards=[],sel={b:-1,i:-1},zoom=1,panX=60,panY=60,undoS=[],redoS=[],imgData=null,timer=null,caps={};
+let snapOn=true;const GRID=20;const g=v=>Math.round(v/GRID)*GRID;
 function askBox(text,def,showInput){return new Promise(res=>{
  $("mtext").textContent=text;const inp=$("minput");
  inp.hidden=!showInput;inp.value=def||"";$("modal").hidden=false;
  $("mok").onclick=()=>{$("modal").hidden=true;res(showInput?inp.value:true);};
  $("mcancel").onclick=()=>{$("modal").hidden=true;res(null);};});}
-/* 拆分单一表单(明文填写,不叠多层确认) */
 function splitForm(){return new Promise(res=>{
  $("scount").value="";$("sform").hidden=false;
  $("sok").onclick=()=>{$("sform").hidden=true;
@@ -157,9 +174,11 @@ function showLoad(t){$("loading").hidden=false;$("ltxt").textContent=t;let s=0;
  $("ltime").textContent="0s";clearInterval(timer);
  timer=setInterval(()=>{$("ltime").textContent=(++s)+"s"},1000);}
 function hideLoad(){$("loading").hidden=true;clearInterval(timer);}
-function hist(){undoS.push(JSON.stringify(boards));redoS=[];}
-function undo(){if(!undoS.length)return;redoS.push(JSON.stringify(boards));boards=JSON.parse(undoS.pop());render();}
-function redo(){if(!redoS.length)return;undoS.push(JSON.stringify(boards));boards=JSON.parse(redoS.pop());render();}
+function hist(){undoS.push(JSON.stringify({boards,sel}));redoS=[];}
+function undo(){if(!undoS.length)return;redoS.push(JSON.stringify({boards,sel}));
+ const s=JSON.parse(undoS.pop());boards=s.boards;sel=s.sel;render();}
+function redo(){if(!redoS.length)return;undoS.push(JSON.stringify({boards,sel}));
+ const s=JSON.parse(redoS.pop());boards=s.boards;sel=s.sel;render();}
 $("undo").onclick=undo;$("redo").onclick=redo;
 function updateChrome(){document.querySelectorAll(".opbar").forEach(o=>{
  o.style.transform=`translateX(-50%) scale(${1/zoom})`;});}
@@ -168,7 +187,6 @@ function applyT(){$("world").style.transform=`translate(${panX}px,${panY}px) sca
 $("zin").onclick=()=>setZoom(zoom*1.25);$("zout").onclick=()=>setZoom(zoom/1.25);
 function setZoom(nz){const r=$("stage").getBoundingClientRect();const cx=r.width/2,cy=r.height/2;
  nz=Math.min(4,Math.max(.1,nz));panX=cx-(cx-panX)*(nz/zoom);panY=cy-(cy-panY)*(nz/zoom);zoom=nz;applyT();}
-/* 滚轮=平移画布;Ctrl/⌘+滚轮=缩放(避免拖平移误触缩放) */
 $("stage").addEventListener("wheel",e=>{e.preventDefault();
  if(e.ctrlKey||e.metaKey){const r=$("stage").getBoundingClientRect();
   const cx=e.clientX-r.left,cy=e.clientY-r.top;
@@ -189,76 +207,138 @@ $("file").onchange=async e=>{
  const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(f);});
  const r=await(await fetch("/upload",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({image_b64:b64})})).json();
- if(r.ok){hist();place({name:f.name,url:r.url,path:r.path,w:r.w,h:r.h});sel=boards.length-1;render();}
+ if(r.ok){hist();place({id:uid(),name:f.name,url:r.url,path:r.path,w:r.w,h:r.h,items:[]});sel={b:boards.length-1,i:-1};render();}
  else $("hint").textContent="上传失败";
 };
-function estW(bd){return Math.min(bd.w||320,320)+24;}
-function estH(bd){return Math.min(bd.h||320,320)+60;}
-/* 新画板不与现有重叠:被压住的右侧画板往右移 */
+function dims(bd){if(bd.items&&bd.items.length){
+  const n=bd.items.length;return {w:Math.min(340,80+n*60),h:150};}
+ return {w:Math.min(bd.w||320,320)+24,h:Math.min(bd.h||320,320)+60};}
 function avoidOverlap(nb){boards.forEach(b=>{if(b===nb)return;
- const ox=nb.x<b.x+estW(b)&&b.x<nb.x+estW(nb);
- const oy=nb.y<b.y+estH(b)&&b.y<nb.y+estH(nb);
- if(ox&&oy)b.x=nb.x+estW(nb)+40;});}
-function place(bd){const n=boards.length; /* 三列网格,不一列到底 */
+ const a=dims(nb),c=dims(b);
+ const ox=nb.x<b.x+c.w&&b.x<nb.x+a.w;const oy=nb.y<b.y+c.h&&b.y<nb.y+a.h;
+ if(ox&&oy)b.x=nb.x+a.w+40;});}
+function place(bd){const n=boards.length;
  bd.x=60+(n%3)*400;bd.y=60+Math.floor(n/3)*300;
  boards.push(bd);avoidOverlap(bd);}
-/* 画板拖动(pointer):区分点击选中与拖拽移动 */
-let dragI=-1,dragOX=0,dragOY=0,moved=false;
+/* 画板拖动 + 对齐参考线 */
+let dragI=-1,dragOX=0,dragOY=0,moved=false,gv=null,gh=null;
+function clearGuides(){document.querySelectorAll(".guide").forEach(e=>e.remove());gv=gh=null;}
+function showGuideV(x){clearGuide("v");const d=document.createElement("div");d.className="guide v";d.style.left=x+"px";$("world").appendChild(d);}
+function showGuideH(y){clearGuide("h");const d=document.createElement("div");d.className="guide h";d.style.top=y+"px";$("world").appendChild(d);}
+function clearGuide(t){document.querySelectorAll(".guide."+t).forEach(e=>e.remove());}
 function startDrag(i,e){dragI=i;moved=false;dragOX=e.clientX-boards[i].x*zoom;dragOY=e.clientY-boards[i].y*zoom;}
 window.addEventListener("pointermove",e=>{if(dragI<0)return;e.preventDefault();moved=true;
  let nx=(e.clientX-dragOX)/zoom,ny=(e.clientY-dragOY)/zoom;
- if(snapOn){nx=g(nx);ny=g(ny);} /* 拖动实时吸附 */
+ gv=gh=null;
+ if(snapOn){ // 实时吸附:网格 + 其他画板边缘/中心
+  nx=g(nx);ny=g(ny);
+  const me=dims(boards[dragI]);
+  boards.forEach((b,j)=>{if(j===dragI)return;const c=dims(b);
+   [b.x,b.x+c.w/2,b.x+c.w].forEach(cx=>{if(Math.abs(nx-cx)<6){nx=cx;gv=cx;}});
+   [b.y,b.y+c.h/2,b.y+c.h].forEach(cy=>{if(Math.abs(ny-cy)<6){ny=cy;gh=cy;}});});
+ }
  boards[dragI].x=nx;boards[dragI].y=ny;
  const el=document.querySelectorAll(".ab")[dragI];
- if(el){el.style.left=nx+"px";el.style.top=ny+"px";}});
-let snapOn=true;const GRID=20;const g=v=>Math.round(v/GRID)*GRID;
+ if(el){el.style.left=nx+"px";el.style.top=ny+"px";}
+ clearGuides();if(gv!=null)showGuideV(gv);if(gh!=null)showGuideH(gh);});
 $("snap").onclick=()=>{snapOn=!snapOn;$("snap").textContent="吸附:"+(snapOn?"开":"关");};
 window.addEventListener("pointerup",()=>{if(dragI<0)return;
- if(!moved){sel=dragI;render();}
- else if(snapOn){boards[dragI].x=g(boards[dragI].x);boards[dragI].y=g(boards[dragI].y);render();}
- dragI=-1;});
-/* 一键排列:网格重排消除重叠+吸附对齐 */
+ if(!moved){sel={b:dragI,i:-1};render();}
+ else render();
+ dragI=-1;clearGuides();});
+/* 元素拖拽 re-parent:按住子元素拖到别的画板=移入;拖到空白=成新画板 */
+let dragItem=null; // {bi,ii}
+$("world").addEventListener("pointerdown",e=>{
+ const it=e.target.closest(".item");if(!it)return;
+ const abEl=it.closest(".ab");if(!abEl)return;
+ const bi=[...$("world").children].filter(c=>c.classList.contains("ab")).indexOf(abEl);
+ const ii=+it.dataset.j;
+ dragItem={bi,ii};moved=false;
+ const gh=$("ghost");gh.querySelector("img").src=boards[bi].items[ii].url;
+ gh.style.display="block";gh.style.left=e.clientX+"px";gh.style.top=e.clientY+"px";
+ e.preventDefault();
+});
+window.addEventListener("pointermove",e=>{if(!dragItem)return;moved=true;
+ const gh=$("ghost");gh.style.left=(e.clientX-55)+"px";gh.style.top=(e.clientY-40)+"px";
+ // 高亮目标画板
+ document.querySelectorAll(".ab").forEach(el=>el.classList.remove("droptarget"));
+ const t=boardAt(e.clientX,e.clientY);
+ if(t!=null&&t!==dragItem.bi){const els=[...$("world").children].filter(c=>c.classList.contains("ab"));
+   if(els[t])els[t].classList.add("droptarget");}
+});
+window.addEventListener("pointerup",e=>{if(!dragItem)return;
+ const gh=$("ghost");gh.style.display="none";
+ document.querySelectorAll(".ab").forEach(el=>el.classList.remove("droptarget"));
+ const d=dragItem;dragItem=null;
+ if(!moved)return;
+ const src=boards[d.bi].items[d.ii];
+ const t=boardAt(e.clientX,e.clientY);
+ hist();
+ if(t!=null&&t!==d.bi){boards[d.bi].items.splice(d.ii,1);boards[t].items.push(src);}
+ else if(t==null){place({id:uid(),name:src.name,url:src.url,path:src.path,items:[src]});}
+ sel={b:d.bi,i:-1};render();
+});
+function boardAt(cx,cy){ // 屏幕坐标→画板索引
+ for(let i=0;i<boards.length;i++){const b=boards[i],dm=dims(b);
+  const x=b.x*zoom+panX+ $("stage").getBoundingClientRect().left;
+  const y=b.y*zoom+panY+ $("stage").getBoundingClientRect().top;
+  if(cx>=x&&cx<=x+dm.w*zoom&&cy>=y&&cy<=y+dm.h*zoom)return i;}
+ return null;}
 $("tidy").onclick=()=>{hist();
  const els=[...document.querySelectorAll(".ab")];const gap=40;let x=GRID,y=GRID,rowH=0;
  els.forEach((el,i)=>{const w=el.offsetWidth,h=el.offsetHeight;
   if(x+w>window.innerWidth-gap&&x>GRID){x=GRID;y+=rowH+gap;rowH=0;}
   boards[i].x=snapOn?g(x):x;boards[i].y=snapOn?g(y):y;x+=w+gap;rowH=Math.max(rowH,h);});
  render();};
-async function doExport(bd){if(!bd.path){dl(bd);return;}
+async function doExport(bd){const src=active(bd);if(!src.path){dl(bd);return;}
  const f=await askBox("导出格式:png / jpg / webp","png",true);if(!f)return;
  showLoad("导出中…");
  try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({path:bd.path,op:"export",format:f})})).json();
+   body:JSON.stringify({path:src.path,op:"export",format:f})})).json();
    if(r.ok){const a=document.createElement("a");a.href=r.urls[0];
-     a.download=bd.name+"."+(f==="jpg"?"jpg":f);a.click();}
+     a.download=src.name+"."+(f==="jpg"?"jpg":f);a.click();}
    else alert("导出失败");}finally{hideLoad();}
 }
 const OPS=[["背景移除","mat"],["文字替换","edit"],["拆分图层","split"],["裁剪","crop"],["导出","export"],["文件夹","folder"],["删除","delete"]];
+function active(bd){if(sel.i>=0&&bd.items[sel.i])return bd.items[sel.i];return bd;}
 function render(){
  $("hint").style.display=boards.length?"none":"flex";
  const w=$("world");w.innerHTML="";
  boards.forEach((bd,i)=>{
-  const d=document.createElement("div");d.className="ab"+(i===sel?" sel":"");
+  const d=document.createElement("div");d.className="ab"+(sel.b===i?" sel":"");
   d.style.left=bd.x+"px";d.style.top=bd.y+"px";
   const ob=document.createElement("div");ob.className="opbar";
   OPS.forEach(([lab,op])=>{
+   const src=active(bd);
    const btn=document.createElement("button");btn.textContent=lab;
    if(op==="export"){btn.onclick=ev=>{ev.stopPropagation();doExport(bd);};return;}
    if(op==="folder"){btn.onclick=ev=>{ev.stopPropagation();doFolder(bd);};return;}
-   if(op==="delete"){btn.onclick=ev=>{ev.stopPropagation();hist();boards.splice(i,1);
-     sel=Math.max(0,Math.min(sel,boards.length-1));render();};return;}
-   if(!bd.path){btn.disabled=true;return;}
+   if(op==="delete"){btn.onclick=ev=>{ev.stopPropagation();hist();
+     if(sel.b===i&&sel.i>=0)bd.items.splice(sel.i,1);
+     else{boards.splice(i,1);sel={b:Math.max(0,Math.min(sel.b,boards.length-1)),i:-1};}
+     render();};return;}
+   if(!src.path){btn.disabled=true;return;}
    if(op==="edit"&&caps.edit&&!caps.edit.available){btn.disabled=true;btn.title=caps.edit.guide;return;}
    btn.onclick=ev=>{ev.stopPropagation();doOp(bd,op);};ob.appendChild(btn);
   });
-  d.innerHTML=`<div class="head"><span>▣</span><span class="nm">${bd.name}</span><span class="sz">${bd.w?bd.w+"x"+bd.h:"…"}</span></div>
-   <div class="img"><img src="${bd.url}"></div>`;
-  const im=d.querySelector(".img img");
-  im.onload=()=>{if(!bd.w){bd.w=im.naturalWidth;bd.h=im.naturalHeight;
-    d.querySelector(".sz").textContent=bd.w+"x"+bd.h;}};
-  im.addEventListener("dblclick",ev=>{ev.stopPropagation();openLB(bd.url);});
+  const hasItems=bd.items&&bd.items.length;
+  d.innerHTML=`<div class="head"><span>▣</span><span class="nm">${bd.name}</span><span class="sz">${hasItems?bd.items.length+" 元素":(bd.w?bd.w+"x"+bd.h:"…")}</span></div>`;
+  const content=document.createElement("div");
+  if(hasItems){content.className="items";
+   bd.items.forEach((it,j)=>{const el=document.createElement("div");
+     el.className="item"+(sel.b===i&&sel.i===j?" selitem":"");el.dataset.j=j;
+     el.innerHTML=`<img src="${it.url}"><div class="inm">${it.name}</div>`;
+     el.querySelector("img").addEventListener("dblclick",ev=>{ev.stopPropagation();openLB(it.url);});
+     content.appendChild(el);});
+  }else{content.className="img";content.innerHTML=`<img src="${bd.url}">`;
+   const im=content.querySelector("img");
+   im.onload=()=>{if(!bd.w){bd.w=im.naturalWidth;bd.h=im.naturalHeight;
+     d.querySelector(".sz").textContent=bd.w+"x"+bd.h;}};
+   im.addEventListener("dblclick",ev=>{ev.stopPropagation();openLB(bd.url);});}
+  d.appendChild(content);
   d.appendChild(ob);
-  d.onpointerdown=e=>{if(e.target.closest(".opbar")||e.target.closest("button"))return;startDrag(i,e);};
+  d.onpointerdown=e=>{if(e.target.closest(".opbar")||e.target.closest("button")||e.target.closest(".item"))return;
+    sel={b:i,i:-1};startDrag(i,e);};
   w.appendChild(d);
  });
  renderLayers();
@@ -269,36 +349,44 @@ function renderMinimap(){const mm=$("minimap");if(!mm)return;mm.innerHTML="";
  if(!boards.length){mm.hidden=true;return;}mm.hidden=false;
  let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
  boards.forEach(b=>{minx=Math.min(minx,b.x);miny=Math.min(miny,b.y);
-  maxx=Math.max(maxx,b.x+estW(b));maxy=Math.max(maxy,b.y+estH(b));});
+  maxx=Math.max(maxx,b.x+dims(b).w);maxy=Math.max(maxy,b.y+dims(b).h);});
  const W=170,H=110,pad=8;
  const s=Math.min((W-2*pad)/Math.max(1,maxx-minx),(H-2*pad)/Math.max(1,maxy-miny));
  boards.forEach((b,i)=>{const d=document.createElement("div");d.className="mm";
   d.style.left=(pad+(b.x-minx)*s)+"px";d.style.top=(pad+(b.y-miny)*s)+"px";
-  d.style.width=Math.max(4,estW(b)*s)+"px";d.style.height=Math.max(4,estH(b)*s)+"px";
-  if(i===sel)d.style.opacity=1;
+  d.style.width=Math.max(4,dims(b).w*s)+"px";d.style.height=Math.max(4,dims(b).h*s)+"px";
+  if(sel.b===i)d.style.opacity=1;
   d.onclick=()=>{const r=$("stage").getBoundingClientRect();
-   panX=r.width/2-(b.x+estW(b)/2)*zoom;panY=r.height/2-(b.y+estH(b)/2)*zoom;applyT();};
+   panX=r.width/2-(b.x+dims(b).w/2)*zoom;panY=r.height/2-(b.y+dims(b).h/2)*zoom;applyT();};
   mm.appendChild(d);});}
-async function doFolder(bd){if(!bd.path){alert("该画板无对应文件");return;}
+async function doFolder(bd){const src=active(bd);if(!src.path){alert("该画板无对应文件");return;}
  const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({path:bd.path,op:"openfolder"})})).json();
+   body:JSON.stringify({path:src.path,op:"openfolder"})})).json();
  if(!r.ok)alert(r.guide||"打开文件夹失败");}
-function dl(bd){if(!bd.url)return;const a=document.createElement("a");a.href=bd.url;
- a.download=bd.name+".png";a.click();}
+function dl(bd){const src=active(bd);if(!src.url)return;const a=document.createElement("a");a.href=src.url;
+ a.download=src.name+".png";a.click();}
+/* 拆分产物→一个新画板,元素作为子项(re-parent 容器) */
+function nestBoards(bd,urls,names){hist();
+ const items=urls.map((u,k)=>({id:uid(),name:(names?names[k]:(bd.name+"·件"+(k+1))),url:u,path:u.split("p=")[1]}));
+ const nb={id:uid(),name:bd.name+"·拆",url:urls[0],path:urls[0].split("p=")[1],items};
+ place(nb);sel={b:boards.length-1,i:0};render();}
 async function doOp(bd,op){
+ const src=active(bd);
  if(op==="edit"){const p=await askBox("文字替换指令(新文字,风格保持)","",true);if(!p)return;
    showLoad("文字替换中…");
    try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-     body:JSON.stringify({path:bd.path,op:"edit",prompt:p})})).json();
-     if(r.ok){hist();r.urls.forEach(u=>{const b2={name:bd.name+"·改",url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
+     body:JSON.stringify({path:src.path,op:"edit",prompt:p})})).json();
+     if(r.ok){hist();const nb={id:uid(),name:src.name+"·改",url:r.urls[0],path:r.urls[0].split("p=")[1],items:[]};
+       place(nb);sel={b:boards.length-1,i:-1};render();}
      else alert(r.guide||"编辑未通过");}finally{hideLoad();}
    return;}
  if(op==="crop"){const box=await askBox("裁剪 x,y,w,h","0,0,512,512",true);if(!box)return;
    const parts=box.split(",").map(v=>parseInt(v));if(parts.length!==4||parts.some(isNaN)){alert("格式 x,y,w,h");return;}
    showLoad("裁剪中…");
    try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-     body:JSON.stringify({path:bd.path,op:"crop",box:parts})})).json();
-     if(r.ok){hist();const b2={name:bd.name+"·裁",url:r.urls[0],path:r.urls[0].split("p=")[1],x:bd.x+400,y:bd.y};boards.push(b2);avoidOverlap(b2);sel=boards.length-1;render();}
+     body:JSON.stringify({path:src.path,op:"crop",box:parts})})).json();
+     if(r.ok){hist();const nb={id:uid(),name:src.name+"·裁",url:r.urls[0],path:r.urls[0].split("p=")[1],items:[]};
+       place(nb);sel={b:boards.length-1,i:-1};render();}
      else alert(r.guide||"裁剪失败");}finally{hideLoad();}
    return;}
  if(op==="split"){
@@ -306,39 +394,47 @@ async function doOp(bd,op){
    if(f.mode==="full"){
      showLoad("完整分层中…(补全+PSD,较慢)");
      try{
-       const buf=await(await fetch(bd.url)).arrayBuffer();
+       const buf=await(await fetch(src.url)).arrayBuffer();
        let bin="";const bs=new Uint8Array(buf);
        for(let i=0;i<bs.length;i+=8192)bin+=String.fromCharCode.apply(null,bs.subarray(i,i+8192));
        const r=await(await fetch("/run",{method:"POST",headers:{"Content-Type":"application/json"},
          body:JSON.stringify({image_b64:btoa(bin),fill:"auto",elements:"auto",res:f.res})})).json();
        if(r.composite||(r.layers&&r.layers.length)){hist();let i=0;
-         const add=(n,u,p)=>{const bd2={name:n,url:u,path:p,x:bd.x+400+i*80,y:bd.y+i*80};
-           boards.push(bd2);avoidOverlap(bd2);i++;};
+         const add=(n,u,p)=>{place({id:uid(),name:n,url:u,path:p,items:[]});i++;};
          if(r.composite)add(bd.name+"·合成",r.composite,null);
          (r.layers||[]).forEach(L=>add(L.name.replace(/^layer_\\d_/,""),L.url,L.url.split("p=")[1]));
-         sel=boards.length-1;render();}
+         sel={b:boards.length-1,i:-1};render();}
        else alert("完整分层失败");
      }finally{hideLoad();}
      return;
    }
    showLoad("拆分图层中…");
-   try{const body={path:bd.path,op:"split",res:f.res};if(f.count&&parseInt(f.count)>0)body.count=parseInt(f.count);
+   try{const body={path:src.path,op:"split",res:f.res};if(f.count&&parseInt(f.count)>0)body.count=parseInt(f.count);
      const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
        body:JSON.stringify(body)})).json();
-     if(r.ok){hist();let k=0;r.urls.forEach(u=>{const b2={name:bd.name+"·件"+(++k),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*40};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
+     if(r.ok)nestBoards(bd,r.urls);
      else alert(r.guide||"拆分失败");}finally{hideLoad();}
    return;}
- showLoad(op==="mat"?"背景移除中…":"拆分图层中…");
+ showLoad(op==="mat"?"背景移除中…":"处理中…");
  try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({path:bd.path,op})})).json();
-   if(r.ok){hist();let k=0;r.urls.forEach(u=>{const b2={name:(op==="mat"?bd.name+"·抠":bd.name+"·件"+(++k)),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*80};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
+   body:JSON.stringify({path:src.path,op})})).json();
+   if(r.ok){hist();const nb={id:uid(),name:src.name+"·抠",url:r.urls[0],path:r.urls[0].split("p=")[1],items:[]};
+     place(nb);sel={b:boards.length-1,i:-1};render();}
    else alert(r.guide||"操作失败");}finally{hideLoad();}
 }
+/* 两级图层面板:画板→子元素 */
 function renderLayers(){
  const lp=$("lp");lp.innerHTML="";
- boards.forEach((bd,i)=>{const d=document.createElement("div");d.className="li"+(i===sel?" sel":"");
-  d.innerHTML=`<div class="th"><img src="${bd.url}"></div><span class="nm">${bd.name}</span>`;
-  d.onclick=()=>{sel=i;render();};lp.appendChild(d);});
+ boards.forEach((bd,i)=>{
+  const thumb=(bd.items&&bd.items.length)?bd.items[0].url:bd.url;
+  const d=document.createElement("div");d.className="li"+(sel.b===i&&sel.i===-1?" sel":"");
+  d.innerHTML=`<div class="th"><img src="${thumb}"></div><span class="nm">${bd.name}</span>`;
+  d.onclick=()=>{sel={b:i,i:-1};render();};lp.appendChild(d);
+  (bd.items||[]).forEach((it,j)=>{
+   const c=document.createElement("div");c.className="li child"+(sel.b===i&&sel.i===j?" sel":"");
+   c.innerHTML=`<div class="th"><img src="${it.url}"></div><span class="nm">${it.name}</span>`;
+   c.onclick=()=>{sel={b:i,i:j};render();};lp.appendChild(c);});
+ });
 }
 $("btLayers").onclick=()=>{$("lp").classList.toggle("open");$("btLayers").classList.toggle("on");};
 fetch("/caps").then(r=>r.json()).then(c=>{caps=c;
@@ -350,11 +446,23 @@ fetch("/caps").then(r=>r.json()).then(c=>{caps=c;
 /* 深链 ?img=<本机路径>:点开即加载该图 */
 const qp=new URLSearchParams(location.search).get("img");
 if(qp){fetch("/load?path="+encodeURIComponent(qp)).then(r=>r.json()).then(d=>{
- if(d.ok){boards.push({name:d.name,url:d.url,path:d.path,w:d.w,h:d.h,x:60,y:60});render();}
+ if(d.ok){place({id:uid(),name:d.name,url:d.url,path:d.path,w:d.w,h:d.h,items:[]});render();}
 }).catch(()=>{});}
+/* 调试钩子(?demo=split/reparent):无头浏览器可确定性验证嵌套/re-parent */
+const demo=new URLSearchParams(location.search).get("demo");
 fetch("/list").then(r=>r.json()).then(ls=>{
- if(!boards.length&&ls.length){ls.forEach((it,i)=>boards.push(
-   {name:it.name,url:it.url,path:it.path,w:it.w,h:it.h,x:60+i*400,y:60}));render();}
+ if(!boards.length&&ls.length){ls.forEach(it=>place({id:uid(),name:it.name,url:it.url,path:it.path,w:it.w,h:it.h,items:[]}));}
+ if(demo==="split"&&boards.length){const bd=boards[0];
+   fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({path:bd.path,op:"split",res:"512"})}).then(r=>r.json()).then(r=>{
+     if(r.ok)nestBoards(bd,r.urls);});}
+ if(demo==="reparent"&&boards.length){const bd=boards[0];
+   fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({path:bd.path,op:"split",res:"512"})}).then(r=>r.json()).then(r=>{
+     if(!r.ok)return;nestBoards(bd,r.urls);
+     const nb=boards[boards.length-1];
+     if(nb.items.length>1){hist();const it=nb.items.shift();boards[0].items.push(it);render();}});}
+ render();
 }).catch(()=>{});
 applyT();
 </script></body></html>"""
