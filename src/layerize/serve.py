@@ -94,9 +94,7 @@ input[type=file]{display:none}
 <div class="tb">
  <span class="logo">layerize</span><span class="sub">图层画布</span>
  <button class="btn" id="pick">上传图片</button>
- <button class="btn primary" id="run">拆分图层</button>
- <label class="tgl"><input type="checkbox" id="fillOn" checked>补全背景</label>
- <label class="tgl"><input type="checkbox" id="elemAuto">拆成多个元件</label>
+ <button class="btn" id="tidy">排列画板</button>
  <button class="btn" id="undo">撤销</button><button class="btn" id="redo">重做</button>
  <div class="zoom"><button id="zout">−</button><span id="zpct">100%</span><button id="zin">+</button></div>
 </div>
@@ -148,20 +146,22 @@ $("file").onchange=async e=>{
 };
 function place(bd){if(!boards.length){bd.x=60;bd.y=60;}
  else{const l=boards[boards.length-1];bd.x=l.x+400;bd.y=l.y;}boards.push(bd);}
-$("run").onclick=async()=>{
- if(!imgData){$("hint").textContent="先点「上传图片」";return;}
- const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(imgData);});
- showLoad("拆分图层中…");
- try{const res=await fetch("/run",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({image_b64:b64,fill:$("fillOn").checked?"auto":"none",
-     elements:$("elemAuto").checked?"auto":"single"})});
-  const j=await res.json();lastRun=j;hist();boards=[];let i=0;
-  const add=(name,url,path)=>{boards.push({name,url,path,x:60+i*400,y:60});i++;};
-  if(j.composite)add("合成预览",j.composite,null);
-  (j.layers||[]).forEach(L=>add(L.name.replace(/^layer_\\d_/,""),L.url,L.url.split("p=")[1]));
-  sel=0;render();
- }catch(e){$("hint").textContent="失败 "+e;}finally{hideLoad();}
-};
+/* 画板拖动(pointer):区分点击选中与拖拽移动 */
+let dragI=-1,dragOX=0,dragOY=0,moved=false;
+function startDrag(i,e){dragI=i;moved=false;dragOX=e.clientX-boards[i].x*zoom;dragOY=e.clientY-boards[i].y*zoom;}
+window.addEventListener("pointermove",e=>{if(dragI<0)return;e.preventDefault();moved=true;
+ boards[dragI].x=(e.clientX-dragOX)/zoom;boards[dragI].y=(e.clientY-dragOY)/zoom;
+ const el=document.querySelectorAll(".ab")[dragI];
+ if(el){el.style.left=boards[dragI].x+"px";el.style.top=boards[dragI].y+"px";}});
+window.addEventListener("pointerup",()=>{if(dragI<0)return;
+ if(!moved){sel=dragI;render();}dragI=-1;});
+/* 一键排列:按渲染尺寸网格重排,消除重叠 */
+$("tidy").onclick=()=>{hist();
+ const els=[...document.querySelectorAll(".ab")];const gap=40;let x=gap,y=gap,rowH=0;
+ els.forEach((el,i)=>{const w=el.offsetWidth,h=el.offsetHeight;
+  if(x+w>window.innerWidth-gap&&x>gap){x=gap;y+=rowH+gap;rowH=0;}
+  boards[i].x=x;boards[i].y=y;x+=w+gap;rowH=Math.max(rowH,h);});
+ render();};
 const OPS=[["背景移除","mat"],["文字替换","edit"],["拆分图层","split"],["裁剪","crop"],["导出","export"],["删除","delete"]];
 function render(){
  $("hint").style.display=boards.length?"none":"flex";
@@ -186,7 +186,7 @@ function render(){
     d.querySelector(".sz").textContent=bd.w+"x"+bd.h;}};
   im.addEventListener("dblclick",ev=>{ev.stopPropagation();openLB(bd.url);});
   d.appendChild(ob);
-  d.onclick=()=>{sel=i;render();};
+  d.onpointerdown=e=>{if(e.target.closest(".opbar")||e.target.closest("button"))return;startDrag(i,e);};
   w.appendChild(d);
  });
  renderLayers();
@@ -209,6 +209,14 @@ async function doOp(bd,op){
      body:JSON.stringify({path:bd.path,op:"crop",box:parts})})).json();
      if(r.ok){hist();boards.push({name:bd.name+"·裁",url:r.urls[0],path:r.urls[0].split("p=")[1],x:bd.x+400,y:bd.y});sel=boards.length-1;render();}
      else alert(r.guide||"裁剪失败");}finally{hideLoad();}
+   return;}
+ if(op==="split"){const c=prompt("指定拆分层数(留空=自动全部)","");
+   showLoad("拆分图层中…");
+   try{const body={path:bd.path,op:"split"};if(c&&parseInt(c)>0)body.count=parseInt(c);
+     const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+       body:JSON.stringify(body)})).json();
+     if(r.ok){hist();let k=0;r.urls.forEach(u=>{boards.push({name:bd.name+"·件"+(++k),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*40});});sel=boards.length-1;render();}
+     else alert(r.guide||"拆分失败");}finally{hideLoad();}
    return;}
  showLoad(op==="mat"?"背景移除中…":"拆分图层中…");
  try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -391,13 +399,26 @@ class _Handler(BaseHTTPRequestHandler):
             if not comps:
                 self._send(200, json.dumps({"ok": False, "guide": "未识别到显著元件"}).encode())
                 return
-            # 颜色保真:orig 必须转 float 再 dstack,否则 uint8*255 溢出回绕导致变色(2026-12-28 bug)
+            # 指定层数:按面积取前 N 个元件(自定义拆分);不指定=全部
+            count = data.get("count")
+            if count:
+                comps = sorted(comps, key=lambda c: float((c > 0.5).sum()), reverse=True)[:int(count)]
+            # 颜色保真:orig 转 float 再 dstack,否则 uint8*255 溢出回绕变色(2026-12-28 bug)
             orig = np.asarray(Image.open(src).convert("RGB"), dtype=np.float64) / 255.0
             urls = []
             for i, comp in enumerate(comps):
+                m = np.asarray(comp) > 0.5
+                ys, xs = np.where(m)
+                if len(xs) == 0:
+                    continue
+                # 裁剪到元件包围盒+8px 边距:新画板尺寸=元件真实尺寸,不复制原图画布
+                pad = 8
+                y0, y1 = max(0, ys.min() - pad), min(orig.shape[0], ys.max() + 1 + pad)
+                x0, x1 = max(0, xs.min() - pad), min(orig.shape[1], xs.max() + 1 + pad)
+                sub = orig[y0:y1, x0:x1]
+                subm = m[y0:y1, x0:x1].astype(np.float64)
+                arr = (np.dstack([sub, subm[..., None]]) * 255).round().clip(0, 255).astype(np.uint8)
                 outp = outdir / f"elem_{i + 1:02d}.png"
-                cf = np.asarray(comp, dtype=np.float64)
-                arr = (np.dstack([orig, cf[..., None]]) * 255).round().clip(0, 255).astype(np.uint8)
                 Image.fromarray(arr).save(outp)
                 urls.append(url(outp))
             self._send(200, json.dumps({"ok": True, "urls": urls}).encode())
