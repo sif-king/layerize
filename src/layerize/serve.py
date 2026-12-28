@@ -347,6 +347,11 @@ fetch("/caps").then(r=>r.json()).then(c=>{caps=c;
   $("capnote").textContent="部分功能需接入模型："+miss.map(([k,v])=>v.label+"→"+v.guide).join("；");}
  render();
 }).catch(()=>{});
+/* 深链 ?img=<本机路径>:点开即加载该图 */
+const qp=new URLSearchParams(location.search).get("img");
+if(qp){fetch("/load?path="+encodeURIComponent(qp)).then(r=>r.json()).then(d=>{
+ if(d.ok){boards.push({name:d.name,url:d.url,path:d.path,w:d.w,h:d.h,x:60,y:60});render();}
+}).catch(()=>{});}
 fetch("/list").then(r=>r.json()).then(ls=>{
  if(!boards.length&&ls.length){ls.forEach((it,i)=>boards.push(
    {name:it.name,url:it.url,path:it.path,w:it.w,h:it.h,x:60+i*400,y:60}));render();}
@@ -384,6 +389,22 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/caps":
             from .capabilities import check_capabilities
             self._send(200, json.dumps(check_capabilities()).encode())
+        elif u.path == "/load":
+            # 深链:把本机任意路径图片拷入 base_out 供画布加载(本地工具,仅限本机)
+            q = urllib.parse.parse_qs(u.query)
+            p = Path((q.get("path") or [""])[0]).expanduser()
+            if not p.is_file():
+                self._send(404, b'{"error":"not found"}')
+                return
+            from PIL import Image
+            with self.lock:
+                self.counter += 1
+                n = f"upload{self.counter:03d}.png"
+            dst = self.base_out / n
+            dst.write_bytes(p.read_bytes())
+            w, h = Image.open(dst).size
+            self._send(200, json.dumps({"ok": True, "url": f"/file?p={n}",
+                                        "path": n, "name": p.stem, "w": w, "h": h}).encode())
         elif u.path == "/list":
             from PIL import Image
             items = []
