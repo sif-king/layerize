@@ -62,7 +62,7 @@ repeating-conic-gradient(#2a2a2e 0% 25%,#232326 0% 50%) 50%/14px 14px;border-rad
 .ab.sel{outline:2px solid var(--green);border-color:transparent}
 .opbar{position:absolute;left:50%;transform:translateX(-50%);bottom:-40px;display:none;gap:2px;
 background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:4px;z-index:5;white-space:nowrap}
-.ab.sel .opbar{display:flex}
+.ab.sel .opbar,.ab:hover .opbar{display:flex}
 .opbar button{background:transparent;border:0;color:var(--text);font-size:12px;padding:5px 8px;
 border-radius:6px;cursor:pointer}
 .opbar button:hover{background:#3a3a40}.opbar button:disabled{opacity:.4}
@@ -116,6 +116,17 @@ input[type=file]{display:none}
  <input id="minput">
  <div class="mrow"><button class="btn" id="mok">确定</button><button class="btn" id="mcancel">取消</button></div>
 </div></div>
+<div class="modal" id="sform" hidden><div class="mbox">
+ <div style="font-size:13px;font-weight:600">拆分图层</div>
+ <label style="font-size:12px;color:var(--muted)">模式</label>
+ <select id="smode" style="background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px">
+  <option value="split">只拆元件</option>
+  <option value="full">完整分层(补全+PSD)</option>
+ </select>
+ <label style="font-size:12px;color:var(--muted)">层数(只拆元件时填,留空=自动全部)</label>
+ <input id="scount" placeholder="留空=自动">
+ <div class="mrow"><button class="btn primary" id="sok">确定</button><button class="btn" id="scancel">取消</button></div>
+</div></div>
 <div class="loading" id="loading" hidden><div class="spin"></div>
  <div id="ltxt">处理中…</div><div id="ltime" style="color:var(--muted);font-size:12px">0s</div></div>
 <script>
@@ -127,6 +138,11 @@ function askBox(text,def,showInput){return new Promise(res=>{
  inp.hidden=!showInput;inp.value=def||"";$("modal").hidden=false;
  $("mok").onclick=()=>{$("modal").hidden=true;res(showInput?inp.value:true);};
  $("mcancel").onclick=()=>{$("modal").hidden=true;res(null);};});}
+/* 拆分单一表单(明文填写,不叠多层确认) */
+function splitForm(){return new Promise(res=>{
+ $("scount").value="";$("sform").hidden=false;
+ $("sok").onclick=()=>{$("sform").hidden=true;res({mode:$("smode").value,count:$("scount").value});};
+ $("scancel").onclick=()=>{$("sform").hidden=true;res(null);};});}
 function showLoad(t){$("loading").hidden=false;$("ltxt").textContent=t;let s=0;
  $("ltime").textContent="0s";clearInterval(timer);
  timer=setInterval(()=>{$("ltime").textContent=(++s)+"s"},1000);}
@@ -173,8 +189,8 @@ function avoidOverlap(nb){boards.forEach(b=>{if(b===nb)return;
  const ox=nb.x<b.x+estW(b)&&b.x<nb.x+estW(nb);
  const oy=nb.y<b.y+estH(b)&&b.y<nb.y+estH(nb);
  if(ox&&oy)b.x=nb.x+estW(nb)+40;});}
-function place(bd){if(!boards.length){bd.x=60;bd.y=60;}
- else{const l=boards[boards.length-1];bd.x=l.x+estW(l)+40;bd.y=l.y;}
+function place(bd){const n=boards.length; /* 三列网格,不一列到底 */
+ bd.x=60+(n%3)*400;bd.y=60+Math.floor(n/3)*300;
  boards.push(bd);avoidOverlap(bd);}
 /* 画板拖动(pointer):区分点击选中与拖拽移动 */
 let dragI=-1,dragOX=0,dragOY=0,moved=false;
@@ -261,7 +277,8 @@ async function doOp(bd,op){
      else alert(r.guide||"裁剪失败");}finally{hideLoad();}
    return;}
  if(op==="split"){
-   if(await askBox("补全背景并分层出PSD?",null,false)){
+   const f=await splitForm();if(!f)return;
+   if(f.mode==="full"){
      showLoad("完整分层中…(补全+PSD,较慢)");
      try{
        const buf=await(await fetch(bd.url)).arrayBuffer();
@@ -279,9 +296,8 @@ async function doOp(bd,op){
      }finally{hideLoad();}
      return;
    }
-   const c=await askBox("指定拆分层数(留空=自动全部)","",true);
    showLoad("拆分图层中…");
-   try{const body={path:bd.path,op:"split"};if(c&&parseInt(c)>0)body.count=parseInt(c);
+   try{const body={path:bd.path,op:"split"};if(f.count&&parseInt(f.count)>0)body.count=parseInt(f.count);
      const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
        body:JSON.stringify(body)})).json();
      if(r.ok){hist();let k=0;r.urls.forEach(u=>{const b2={name:bd.name+"·件"+(++k),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*40};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
@@ -523,7 +539,7 @@ class _Handler(BaseHTTPRequestHandler):
             im = Image.open(src)
             if fmt == "jpg":
                 im = im.convert("RGB")
-            im.save(outp, "WEBP" if fmt == "webp" else fmt.upper())
+            im.save(outp, {"png": "PNG", "jpg": "JPEG", "webp": "WEBP"}[fmt])
             self._send(200, json.dumps({"ok": True, "urls": [url(outp)]}).encode())
         elif op == "crop":
             box = data.get("box")
