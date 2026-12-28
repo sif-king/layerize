@@ -409,7 +409,7 @@ async function openTextForm(bd){
    $("tform").hidden=true;showLoad("替换文字中…");
    try{for(const o of changed){
      const rr=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({path:active(bd).path,op:"replace_text",box:o.box,text:o.inp.value.trim()})})).json();
+       body:JSON.stringify({path:active(bd).path,op:"replace_text",box:o.box,old:o.orig,text:o.inp.value.trim()})})).json();
      if(rr.ok){hist();const nb={id:uid(),name:bd.name+"·改",url:rr.urls[0],path:rr.urls[0].split("p=")[1],items:[]};
        place(nb);sel={b:boards.length-1,i:-1};render();}
      else alert("替换失败:"+ (rr.guide||""));}
@@ -756,9 +756,29 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send(200, json.dumps({"ok": False, "guide": str(e)}).encode())
         elif op == "replace_text":
-            # v1:inpaint 擦除文字框 + 原位置绘制新文字(风格一致为上限,后续接云模型)
             box = data.get("box")
             new = data.get("text", "")
+            old = data.get("old", "")
+            outp = outdir / "replaced.png"
+            # 云端风格一致替换(优先):整图+定向 prompt,保留原字体/颜色/位置
+            from layerize.fill import (_modelscope_token, _modelscope_edit,
+                                       _encode_for_modelscope)
+            if _modelscope_token() and old:
+                try:
+                    prompt = (f"Replace the text '{old}' with '{new}' in this image. "
+                              f"Keep the exact same font, color, size, position and style as the original text. "
+                              f"Do not change anything else in the image.")
+                    im = Image.open(src).convert("RGB")
+                    # ModelScope 输入上限 2048x2048,超限先降采样
+                    if max(im.size) > 2048:
+                        im.thumbnail((2048, 2048))
+                    data, mime = _encode_for_modelscope(im)
+                    _modelscope_edit(data, mime, prompt, outp, poll_timeout=300)
+                    self._send(200, json.dumps({"ok": True, "urls": [url(outp)],
+                                                "backend": "cloud"}).encode())
+                    return
+                except Exception:
+                    pass  # 云端不可用→落本地
             try:
                 import numpy as _np
                 from layerize.ocr import detect_texts  # noqa
