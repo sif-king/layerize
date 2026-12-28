@@ -16,8 +16,8 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[matting,fill]"
 PY=.venv/bin/python
 # 完整分层(抠图→补全→PSD→验收),exit 0=绿
 PYTHONPATH=src $PY -m layerize.cli run 图.png --out runs/demo --fill auto
-# 只拆元件(指定层数)
-PYTHONPATH=src $PY -m layerize.cli split 图.png --out runs/split --count 2
+# 语义分解(人物/物件/文字/背景,保留原位,非抠图)→ 拆分图层用这个
+PYTHONPATH=src $PY -m layerize.cli split 图.png --out runs/split
 # 裁剪 / 导出 / 编辑
 PYTHONPATH=src $PY -m layerize.cli crop 图.png --box 0,0,512,512 --out c.png
 PYTHONPATH=src $PY -m layerize.cli export 图.png --format webp --out e.webp

@@ -347,8 +347,42 @@ def main() -> None:
     op.add_argument("input")
     op.add_argument("--port", type=int, default=8766)
     op.set_defaults(fn=cmd_open)
+    sp = sub.add_parser("split", help="语义分解(人物/物件/文字/背景,保留原位;非抠图)")
+    sp.add_argument("input")
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--model-dir", default=None)
+    sp.add_argument("--res", type=int, default=1024)
+    sp.set_defaults(fn=cmd_split)
     args = ap.parse_args()
     args.fn(args)
+
+
+def cmd_split(args: argparse.Namespace) -> None:
+    """语义分解:人物/物件/文字/背景,保留原图位置(非抠图)。独立于 run 的验收契约。"""
+    from .matting import _resolve_model_dir
+    from .segments import _ocr_available, semantic_layers
+
+    inp = Path(args.input)
+    if not inp.exists():
+        _fail(f"输入图不存在: {inp}")
+    model_dir = _resolve_model_dir(args.model_dir)
+    if not (model_dir / "model.safetensors").exists():
+        _fail(f"BiRefNet 权重缺失: {model_dir}(安装命令见 docs/DESIGN.md §6)")
+    out = Path(args.out)
+    (out / "layers").mkdir(parents=True, exist_ok=True)
+    layers = semantic_layers(inp, out / "layers", model_dir, args.res)
+    texts = []
+    if _ocr_available():
+        from .ocr import detect_texts
+        try:
+            texts = detect_texts(inp)
+        except Exception:
+            texts = []
+    report = {"input": str(inp), "mode": "semantic",
+              "layers": [l["name"] for l in layers], "texts": texts}
+    (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print("SPLIT_OK semantic layers: " + ",".join(l["name"] for l in layers))
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
