@@ -123,7 +123,14 @@ function setZoom(z){zoom=Math.min(4,Math.max(.1,z));$("boards").style.transform=
 $("zin").onclick=()=>setZoom(zoom*1.25);$("zout").onclick=()=>setZoom(zoom/1.25);
 $("stage").addEventListener("wheel",e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();setZoom(zoom*(e.deltaY<0?1.1:0.9));}},{passive:false});
 $("pick").onclick=()=>$("file").click();
-$("file").onchange=e=>{if(e.target.files[0]){imgData=e.target.files[0];$("hint").textContent="已选 "+imgData.name;}};
+$("file").onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;imgData=f;
+ const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(f);});
+ const r=await(await fetch("/upload",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({image_b64:b64})})).json();
+ if(r.ok){hist();boards.push({name:f.name,url:r.url,path:r.path,w:r.w,h:r.h});sel=boards.length-1;render();}
+ else $("hint").textContent="上传失败";
+};
 $("run").onclick=async()=>{
  if(!imgData){$("hint").textContent="先点「上传图片」";return;}
  const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(imgData);});
@@ -137,7 +144,7 @@ $("run").onclick=async()=>{
   sel=0;render();
  }catch(e){$("hint").textContent="失败 "+e;}finally{hideLoad();}
 };
-const OPS=[["背景移除","mat"],["文字替换","edit"],["拆分图层","split"],["裁剪","crop"],["导出","export"]];
+const OPS=[["背景移除","mat"],["文字替换","edit"],["拆分图层","split"],["裁剪","crop"],["导出","export"],["删除","delete"]];
 function render(){
  $("hint").style.display=boards.length?"none":"flex";
  const b=$("boards");b.innerHTML="";
@@ -147,17 +154,23 @@ function render(){
   OPS.forEach(([lab,op])=>{
    const btn=document.createElement("button");btn.textContent=lab;
    if(op==="export"){btn.onclick=()=>dl(bd);return;}
+   if(op==="delete"){btn.onclick=()=>{hist();boards.splice(i,1);
+     sel=Math.max(0,Math.min(sel,boards.length-1));render();};return;}
    if(!bd.path){btn.disabled=true;return;}
    if((op==="edit")&&caps.edit&&!caps.edit.available){btn.disabled=true;btn.title=caps.edit.guide;return;}
    btn.onclick=()=>doOp(bd,op,btn);ob.appendChild(btn);
   });
-  d.innerHTML=`<div class="head"><span>▣</span><span class="nm">${bd.name}</span><span class="sz">画板</span></div>
+  d.innerHTML=`<div class="head"><span>▣</span><span class="nm">${bd.name}</span><span class="sz">${bd.w?bd.w+"x"+bd.h:"…"}</span></div>
    <div class="img"><img src="${bd.url}"></div>`;
+  const im=d.querySelector(".img img");
+  im.onload=()=>{if(!bd.w){bd.w=im.naturalWidth;bd.h=im.naturalHeight;
+    d.querySelector(".sz").textContent=bd.w+"x"+bd.h;}};
   d.appendChild(ob);
   d.onclick=e=>{if(!e.target.closest(".opbar")){sel=i;render();}};
   b.appendChild(d);
  });
  renderLayers();
+ $("undo").disabled=!undoS.length;$("redo").disabled=!redoS.length;
 }
 function dl(bd){if(!bd.url)return;const a=document.createElement("a");a.href=bd.url;
  a.download=bd.name+".png";a.click();}
@@ -253,6 +266,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._handle_edit(data)
         elif u.path == "/op":
             self._handle_op(data)
+        elif u.path == "/upload":
+            self._handle_upload(data)
         else:
             self._send(404, b'{"error":"not found"}')
 
@@ -365,6 +380,22 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True, "urls": [url(outp)]}).encode())
         else:
             self._send(400, b'{"error":"bad op"}')
+
+    def _handle_upload(self, data):
+        """存上传图并返回 url/path/尺寸,供前端立刻上墙预览+后续 /op 使用。"""
+        img = data.get("image_b64")
+        if not img:
+            self._send(400, b'{"error":"no image"}')
+            return
+        with self.lock:
+            self.counter += 1
+            n = f"upload{self.counter:03d}.png"
+        p = self.base_out / n
+        p.write_bytes(base64.b64decode(img))
+        from PIL import Image
+        w, h = Image.open(p).size
+        self._send(200, json.dumps({"ok": True, "url": f"/file?p={n}",
+                                    "path": n, "w": w, "h": h}).encode())
 
 
 def _mime(suffix: str) -> str:
