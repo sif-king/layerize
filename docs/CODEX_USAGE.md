@@ -30,7 +30,15 @@ PYTHONPATH=src $PY -m layerize.cli caps
 
 ## 3. 可视化画布(跨 agent,含 Codex)
 
-画布是本地网页,**不依赖任何 agent 的内置画布**。在 Codex 里:
+**生图后自动打开(推荐,用户零手动)**:agent 生图后直接跑
+
+```bash
+PYTHONPATH=src .venv/bin/layerize open <图片路径>
+```
+
+它会自动起服务(若未起)并打开浏览器深链 `http://127.0.0.1:8766/?img=<路径>`,画布即加载该图。**agent 应在生图后主动执行这一句**,不要让用户手动开。
+
+或手动起服务再开网页:
 
 ```bash
 PYTHONPATH=src .venv/bin/layerize serve --port 8766

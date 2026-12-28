@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 import numpy as np
@@ -272,6 +273,41 @@ def cmd_export(args: argparse.Namespace) -> None:
     print(f"EXPORT_OK {out}")
 
 
+def cmd_open(args: argparse.Namespace) -> None:
+    """自动起服务(若未起)+打开浏览器深链加载该图;agent 生图后一句命令即开画布。"""
+    import subprocess
+    import time
+    import urllib.request
+
+    port = args.port
+    inp = Path(args.input).expanduser().resolve()
+    if not inp.exists():
+        _fail(f"输入图不存在: {inp}")
+    url = f"http://127.0.0.1:{port}/?img={urllib.parse.quote(str(inp))}"
+
+    def alive() -> bool:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1)
+            return True
+        except Exception:
+            return False
+
+    if not alive():
+        repo = Path(__file__).resolve().parents[2]
+        src = Path(__file__).resolve().parents[1]
+        subprocess.Popen(
+            [sys.executable, "-m", "layerize.cli", "serve", "--port", str(port)],
+            cwd=str(repo), env={**os.environ, "PYTHONPATH": str(src)},
+            start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(40):
+            time.sleep(0.5)
+            if alive():
+                break
+    subprocess.run(["open", url], check=False)
+    print(f"OPENED {url}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="layerize", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -307,6 +343,10 @@ def main() -> None:
     ex.add_argument("--format", default="png", choices=["png", "jpg", "webp"])
     ex.add_argument("--out", required=True)
     ex.set_defaults(fn=cmd_export)
+    op = sub.add_parser("open", help="自动起服务+打开浏览器深链加载该图(agent 生图后一句即开)")
+    op.add_argument("input")
+    op.add_argument("--port", type=int, default=8766)
+    op.set_defaults(fn=cmd_open)
     args = ap.parse_args()
     args.fn(args)
 
