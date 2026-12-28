@@ -47,19 +47,25 @@ layerize run 你的图.png --out runs/demo --fill auto
 
 完整新手指南与常见问题：[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)。
 
-## 可视化画布（跨 agent，不想用命令行时）
+## 在 agent 里怎么用（主路径，不离开 agent）
 
-命令行是编程/编排接口；想要**可视化、可点击**的操作面，起一个本地网页画布：
+layerize 是**引擎**，**agent 是编排者和呈现者**：你对 agent 说一句话，它调 layerize 拆分/编辑，再把它自己的画布/预览（WorkBuddy 的产物卡、Codex 的 open_in_codex）用来展示图层与合成——**全程不跳浏览器、不用人工传图**。
+
+> 对话触发示例与逐步走查见 [GETTING_STARTED · 在 agent 里用](docs/GETTING_STARTED.md#在-agent-里用生图--分层--编辑新手逐步)。
 
 ```bash
-layerize serve            # 默认 http://127.0.0.1:8765
+layerize run --spec job.json   # agent 编排调用(参数全在 spec,防漂移)
 ```
 
-浏览器打开即可：选图 → 拆分图层 → 看图层/合成/验收报告 → 点某层「编辑」。它不依赖某个 agent 的私有画布渲染器，**Codex/Hermes/人 都能打开同一个页面**，补「命令行易用性差」的缺口。
+## 可选：独立查看器（给 agent 之外的人）
 
-## 在 agent 里怎么用
+不想用 agent、想要一个本地网页自己点选时：
 
-> 注意：layerize 是**对话触发**（你对 agent 说一句话，它替你跑 CLI 并把结果渲染到画布），不是「点击图片触发」。新手逐步的「生图→分层→编辑」走查见 [GETTING_STARTED · 在 agent 里用](docs/GETTING_STARTED.md#在-agent-里用生图--分层--编辑新手逐步)。
+```bash
+layerize serve            # 默认 http://127.0.0.1:8765，浏览器打开
+```
+
+它是**可选补充**，不是主路径；主路径始终是 agent 编排。
 
 layerize 是纯 CLI + 机器可读输出，天然适合被 agent 编排：
 
