@@ -69,6 +69,12 @@ background:#2a2a2e;cursor:grab}
 .item img{width:100%;height:90px;object-fit:contain;display:block}
 .item .inm{font-size:11px;color:var(--muted);text-align:center;padding:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item.selitem{outline:2px solid var(--green)}
+/* 语义分解:全画布叠放(保留原图位置) */
+.fullstack{position:relative;width:320px;background:
+repeating-conic-gradient(#2a2a2e 0% 25%,#232326 0% 50%) 50%/14px 14px;border-radius:0 0 10px 10px;}
+.fitem{position:absolute;inset:0}
+.fitem img{width:100%;height:100%;object-fit:contain;display:block}
+.fitem.selitem{outline:2px solid var(--green)}
 .ab:hover{border-color:#5a5a62}
 .ab.sel{outline:2px solid var(--green);border-color:transparent}
 .ab.droptarget{outline:2px dashed var(--blue)}
@@ -141,6 +147,7 @@ input[type=file]{display:none}
  <div style="font-size:13px;font-weight:600">拆分图层</div>
  <label style="font-size:12px;color:var(--muted)">模式</label>
  <select id="smode" style="background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px">
+  <option value="semantic">语义分解(人物/物件/背景,保留原位)</option>
   <option value="split">只拆元件</option>
   <option value="full">完整分层(补全+PSD)</option>
  </select>
@@ -152,6 +159,11 @@ input[type=file]{display:none}
   <option value="512">快速(更快)</option>
  </select>
  <div class="mrow"><button class="btn primary" id="sok">确定</button><button class="btn" id="scancel">取消</button></div>
+</div></div>
+<div class="modal" id="tform" hidden><div class="mbox" style="max-height:70vh;overflow:auto;min-width:360px">
+ <div style="font-size:13px;font-weight:600">文字替换(已识别,可编辑后应用)</div>
+ <div id="trows" style="display:flex;flex-direction:column;gap:8px"></div>
+ <div class="mrow"><button class="btn primary" id="tok">应用</button><button class="btn" id="tcancel">取消</button></div>
 </div></div>
 <div class="loading" id="loading" hidden><div class="spin"></div>
  <div id="ltxt">处理中…</div><div id="ltime" style="color:var(--muted);font-size:12px">0s</div></div>
@@ -324,7 +336,15 @@ function render(){
   const hasItems=bd.items&&bd.items.length;
   d.innerHTML=`<div class="head"><span>▣</span><span class="nm">${bd.name}</span><span class="sz">${hasItems?bd.items.length+" 元素":(bd.w?bd.w+"x"+bd.h:"…")}</span></div>`;
   const content=document.createElement("div");
-  if(hasItems){content.className="items";
+  if(hasItems&&bd.full){content.className="fullstack";
+   [...bd.items].reverse().forEach(it=>{const j=bd.items.indexOf(it);
+     const el=document.createElement("div");
+     el.className="fitem"+(sel.b===i&&sel.i===j?" selitem":"");
+     el.innerHTML=`<img src="${it.url}">`;
+     el.querySelector("img").addEventListener("dblclick",ev=>{ev.stopPropagation();openLB(it.url);});
+     el.onclick=ev=>{ev.stopPropagation();sel={b:i,i:j};render();};
+     content.appendChild(el);});
+  }else if(hasItems){content.className="items";
    bd.items.forEach((it,j)=>{const el=document.createElement("div");
      el.className="item"+(sel.b===i&&sel.i===j?" selitem":"");el.dataset.j=j;
      el.innerHTML=`<img src="${it.url}"><div class="inm">${it.name}</div>`;
@@ -370,16 +390,35 @@ function nestBoards(bd,urls,names){hist();
  const items=urls.map((u,k)=>({id:uid(),name:(names?names[k]:(bd.name+"·件"+(k+1))),url:u,path:u.split("p=")[1]}));
  const nb={id:uid(),name:bd.name+"·拆",url:urls[0],path:urls[0].split("p=")[1],items};
  place(nb);sel={b:boards.length-1,i:0};render();}
+/* 文字替换:先识别每处文字→预填可编辑→提交逐条替换 */
+async function openTextForm(bd){
+ const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({path:active(bd).path,op:"ocr"})})).json();
+ if(!r.ok||!r.texts||!r.texts.length){alert(r.guide||"未检测到文字");return;}
+ const rows=$("trows");rows.innerHTML="";
+ const inputs=[];
+ r.texts.forEach((t,k)=>{const row=document.createElement("div");
+  row.innerHTML=`<div style="font-size:11px;color:var(--muted)">文字${k+1}(置信度${t.score})</div>`;
+  const inp=document.createElement("input");inp.value=t.text;row.appendChild(inp);
+  inputs.push({inp,box:t.box,orig:t.text});rows.appendChild(row);});
+ $("tform").hidden=false;
+ $("tcancel").onclick=()=>{$("tform").hidden=true;};
+ $("tok").onclick=async()=>{
+   const changed=inputs.filter(o=>o.inp.value.trim()&&o.inp.value!==o.orig);
+   if(!changed.length){$("tform").hidden=true;return;}
+   $("tform").hidden=true;showLoad("替换文字中…");
+   try{for(const o of changed){
+     const rr=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+       body:JSON.stringify({path:active(bd).path,op:"replace_text",box:o.box,text:o.inp.value.trim()})})).json();
+     if(rr.ok){hist();const nb={id:uid(),name:bd.name+"·改",url:rr.urls[0],path:rr.urls[0].split("p=")[1],items:[]};
+       place(nb);sel={b:boards.length-1,i:-1};render();}
+     else alert("替换失败:"+ (rr.guide||""));}
+   }finally{hideLoad();}
+ };
+}
 async function doOp(bd,op){
  const src=active(bd);
- if(op==="edit"){const p=await askBox("文字替换指令(新文字,风格保持)","",true);if(!p)return;
-   showLoad("文字替换中…");
-   try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-     body:JSON.stringify({path:src.path,op:"edit",prompt:p})})).json();
-     if(r.ok){hist();const nb={id:uid(),name:src.name+"·改",url:r.urls[0],path:r.urls[0].split("p=")[1],items:[]};
-       place(nb);sel={b:boards.length-1,i:-1};render();}
-     else alert(r.guide||"编辑未通过");}finally{hideLoad();}
-   return;}
+ if(op==="edit"){await openTextForm(bd);return;}
  if(op==="crop"){const box=await askBox("裁剪 x,y,w,h","0,0,512,512",true);if(!box)return;
    const parts=box.split(",").map(v=>parseInt(v));if(parts.length!==4||parts.some(isNaN)){alert("格式 x,y,w,h");return;}
    showLoad("裁剪中…");
@@ -391,6 +430,19 @@ async function doOp(bd,op){
    return;}
  if(op==="split"){
    const f=await splitForm();if(!f)return;
+   if(f.mode==="semantic"){
+     showLoad("语义分解中…(人物/物件/背景)");
+     try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+       body:JSON.stringify({path:src.path,op:"semantic",res:f.res})})).json();
+       if(r.ok){hist();
+         const items=r.urls.map((u,k)=>({id:uid(),name:r.names[k],url:u,path:u.split("p=")[1]}));
+         const nb={id:uid(),name:bd.name+"·语义",url:r.urls[0],path:r.urls[0].split("p=")[1],
+           items,full:true,w:bd.w,h:bd.h};
+         place(nb);sel={b:boards.length-1,i:0};render();}
+       else alert(r.guide||"语义分解失败");}
+     finally{hideLoad();}
+     return;
+   }
    if(f.mode==="full"){
      showLoad("完整分层中…(补全+PSD,较慢)");
      try{
@@ -682,6 +734,56 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 sp.run(["open", str(src.parent)], check=False, timeout=10)
                 self._send(200, json.dumps({"ok": True}).encode())
+            except Exception as e:
+                self._send(200, json.dumps({"ok": False, "guide": str(e)}).encode())
+        elif op == "semantic":
+            from layerize.matting import _resolve_model_dir
+            from layerize.segments import semantic_layers
+            md = _resolve_model_dir(None)
+            if not (md / "model.safetensors").exists():
+                self._send(200, json.dumps({"ok": False,
+                    "guide": "BiRefNet 权重缺失: python scripts/download_models.py"}).encode())
+                return
+            layers = semantic_layers(src, outdir / "sem", md, int(data.get("res", 1024)))
+            self._send(200, json.dumps({"ok": True,
+                "urls": [url(l["path"]) for l in layers],
+                "names": [l["name"] for l in layers]}).encode())
+        elif op == "ocr":
+            from layerize.ocr import detect_texts
+            try:
+                texts = detect_texts(src)
+                self._send(200, json.dumps({"ok": True, "texts": texts}).encode())
+            except Exception as e:
+                self._send(200, json.dumps({"ok": False, "guide": str(e)}).encode())
+        elif op == "replace_text":
+            # v1:inpaint 擦除文字框 + 原位置绘制新文字(风格一致为上限,后续接云模型)
+            box = data.get("box")
+            new = data.get("text", "")
+            try:
+                import numpy as _np
+                from layerize.ocr import detect_texts  # noqa
+                im = Image.open(src).convert("RGB")
+                arr = _np.asarray(im)
+                if box:
+                    xs = [p[0] for p in box]; ys = [p[1] for p in box]
+                    x0, x1 = int(min(xs)), int(max(xs)); y0, y1 = int(min(ys)), int(max(ys))
+                else:
+                    x0, y0, x1, y1 = 0, 0, im.width, im.height
+                import cv2
+                m = _np.zeros(arr.shape[:2], _np.uint8); m[y0:y1, x0:x1] = 255
+                erased = cv2.inpaint(arr, m, 5, cv2.INPAINT_TELEA)
+                outp = outdir / "replaced.png"
+                res = Image.fromarray(erased)
+                from PIL import ImageDraw, ImageFont
+                d = ImageDraw.Draw(res)
+                fh = max(12, int((y1 - y0) * 0.8))
+                try:
+                    font = ImageFont.truetype("/System/Library/Fonts/PingFang.ttc", fh)
+                except Exception:
+                    font = ImageFont.load_default()
+                d.text((x0, y0), new, fill=(255, 255, 255), font=font)
+                res.save(outp)
+                self._send(200, json.dumps({"ok": True, "urls": [url(outp)]}).encode())
             except Exception as e:
                 self._send(200, json.dumps({"ok": False, "guide": str(e)}).encode())
         elif op == "export":
