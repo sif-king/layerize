@@ -137,7 +137,8 @@ $("run").onclick=async()=>{
         fill:$("fillOn").checked?"auto":"none",
         elements:$("elemAuto").checked?"auto":"single"})});
     lastRun=await res.json();render(lastRun);
-  }catch(e){$("empty").textContent="失败："+e;$("empty").style.display="block";}
+  }catch(e){$("empty").textContent="失败："+e+"。若在 WorkBuddy 内置预览里，请用浏览器直接打开 http://127.0.0.1:8766";
+    $("empty").style.display="block";}
   finally{hideLoad();}
 };
 function tile(url,name,editable,editKey){
