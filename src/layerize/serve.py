@@ -398,13 +398,18 @@ async function openTextForm(bd){
  const rows=$("trows");rows.innerHTML="";
  const inputs=[];
  r.texts.forEach((t,k)=>{const row=document.createElement("div");
-  row.innerHTML=`<div style="font-size:11px;color:var(--muted)">文字${k+1}(置信度${t.score})</div>`;
-  const inp=document.createElement("input");inp.value=t.text;row.appendChild(inp);
+  const head=document.createElement("div");head.style.cssText="display:flex;align-items:center;gap:6px";
+  head.innerHTML=`<span style="font-size:11px;color:var(--muted)">文字${k+1}(置信度${t.score})</span>`;
+  const del=document.createElement("button");del.textContent="移除";del.className="btn";
+  del.style.cssText="font-size:11px;padding:2px 8px;margin-left:auto";
+  const inp=document.createElement("input");inp.value=t.text;
+  del.onclick=()=>row.remove();
+  head.appendChild(del);row.appendChild(head);row.appendChild(inp);
   inputs.push({inp,box:t.box,orig:t.text});rows.appendChild(row);});
  $("tform").hidden=false;
  $("tcancel").onclick=()=>{$("tform").hidden=true;};
  $("tok").onclick=async()=>{
-   const changed=inputs.filter(o=>o.inp.value.trim()&&o.inp.value!==o.orig);
+   const changed=inputs.filter(o=>document.contains(o.inp)&&o.inp.value.trim()&&o.inp.value!==o.orig);
    if(!changed.length){$("tform").hidden=true;return;}
    $("tform").hidden=true;showLoad("替换文字中…");
    try{for(const o of changed){
@@ -769,7 +774,7 @@ class _Handler(BaseHTTPRequestHandler):
                     im = Image.open(src).convert("RGB")
                     xs = [p[0] for p in box]; ys = [p[1] for p in box]
                     x0, x1 = int(min(xs)), int(max(xs)); y0, y1 = int(min(ys)), int(max(ys))
-                    pad = 48
+                    pad = 16
                     cx0, cy0 = max(0, x0 - pad), max(0, y0 - pad)
                     cx1, cy1 = min(im.width, x1 + pad), min(im.height, y1 + pad)
                     crop = im.crop((cx0, cy0, cx1, cy1))
