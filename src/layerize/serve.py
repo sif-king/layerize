@@ -95,6 +95,7 @@ input[type=file]{display:none}
  <span class="logo">layerize</span><span class="sub">图层画布</span>
  <button class="btn" id="pick">上传图片</button>
  <button class="btn" id="tidy">排列画板</button>
+ <button class="btn" id="snap">吸附:开</button>
  <button class="btn" id="undo">撤销</button><button class="btn" id="redo">重做</button>
  <div class="zoom"><button id="zout">−</button><span id="zpct">100%</span><button id="zin">+</button></div>
 </div>
@@ -153,15 +154,28 @@ window.addEventListener("pointermove",e=>{if(dragI<0)return;e.preventDefault();m
  boards[dragI].x=(e.clientX-dragOX)/zoom;boards[dragI].y=(e.clientY-dragOY)/zoom;
  const el=document.querySelectorAll(".ab")[dragI];
  if(el){el.style.left=boards[dragI].x+"px";el.style.top=boards[dragI].y+"px";}});
+let snapOn=true;const GRID=20;const g=v=>Math.round(v/GRID)*GRID;
+$("snap").onclick=()=>{snapOn=!snapOn;$("snap").textContent="吸附:"+(snapOn?"开":"关");};
 window.addEventListener("pointerup",()=>{if(dragI<0)return;
- if(!moved){sel=dragI;render();}dragI=-1;});
-/* 一键排列:按渲染尺寸网格重排,消除重叠 */
+ if(!moved){sel=dragI;render();}
+ else if(snapOn){boards[dragI].x=g(boards[dragI].x);boards[dragI].y=g(boards[dragI].y);render();}
+ dragI=-1;});
+/* 一键排列:网格重排消除重叠+吸附对齐 */
 $("tidy").onclick=()=>{hist();
- const els=[...document.querySelectorAll(".ab")];const gap=40;let x=gap,y=gap,rowH=0;
+ const els=[...document.querySelectorAll(".ab")];const gap=40;let x=GRID,y=GRID,rowH=0;
  els.forEach((el,i)=>{const w=el.offsetWidth,h=el.offsetHeight;
-  if(x+w>window.innerWidth-gap&&x>gap){x=gap;y+=rowH+gap;rowH=0;}
-  boards[i].x=x;boards[i].y=y;x+=w+gap;rowH=Math.max(rowH,h);});
+  if(x+w>window.innerWidth-gap&&x>GRID){x=GRID;y+=rowH+gap;rowH=0;}
+  boards[i].x=snapOn?g(x):x;boards[i].y=snapOn?g(y):y;x+=w+gap;rowH=Math.max(rowH,h);});
  render();};
+async function doExport(bd){if(!bd.path){dl(bd);return;}
+ const f=prompt("导出格式:png / jpg / webp","png");if(!f)return;
+ showLoad("导出中…");
+ try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({path:bd.path,op:"export",format:f})})).json();
+   if(r.ok){const a=document.createElement("a");a.href=r.urls[0];
+     a.download=bd.name+"."+(f==="jpg"?"jpg":f);a.click();}
+   else alert("导出失败");}finally{hideLoad();}
+}
 const OPS=[["背景移除","mat"],["文字替换","edit"],["拆分图层","split"],["裁剪","crop"],["导出","export"],["删除","delete"]];
 function render(){
  $("hint").style.display=boards.length?"none":"flex";
@@ -172,7 +186,7 @@ function render(){
   const ob=document.createElement("div");ob.className="opbar";
   OPS.forEach(([lab,op])=>{
    const btn=document.createElement("button");btn.textContent=lab;
-   if(op==="export"){btn.onclick=ev=>{ev.stopPropagation();dl(bd);};return;}
+   if(op==="export"){btn.onclick=ev=>{ev.stopPropagation();doExport(bd);};return;}
    if(op==="delete"){btn.onclick=ev=>{ev.stopPropagation();hist();boards.splice(i,1);
      sel=Math.max(0,Math.min(sel,boards.length-1));render();};return;}
    if(!bd.path){btn.disabled=true;return;}
@@ -210,7 +224,25 @@ async function doOp(bd,op){
      if(r.ok){hist();boards.push({name:bd.name+"·裁",url:r.urls[0],path:r.urls[0].split("p=")[1],x:bd.x+400,y:bd.y});sel=boards.length-1;render();}
      else alert(r.guide||"裁剪失败");}finally{hideLoad();}
    return;}
- if(op==="split"){const c=prompt("指定拆分层数(留空=自动全部)","");
+ if(op==="split"){
+   if(confirm("补全背景并分层出PSD?(确定=完整分层,取消=只拆元件)")){
+     showLoad("完整分层中…(补全+PSD,较慢)");
+     try{
+       const buf=await(await fetch(bd.url)).arrayBuffer();
+       let bin="";const bs=new Uint8Array(buf);
+       for(let i=0;i<bs.length;i+=8192)bin+=String.fromCharCode.apply(null,bs.subarray(i,i+8192));
+       const r=await(await fetch("/run",{method:"POST",headers:{"Content-Type":"application/json"},
+         body:JSON.stringify({image_b64:btoa(bin),fill:"auto",elements:"auto"})})).json();
+       if(r.composite||(r.layers&&r.layers.length)){hist();let i=0;
+         const add=(n,u,p)=>{boards.push({name:n,url:u,path:p,x:bd.x+400+i*80,y:bd.y+i*80});i++;};
+         if(r.composite)add(bd.name+"·合成",r.composite,null);
+         (r.layers||[]).forEach(L=>add(L.name.replace(/^layer_\\d_/,""),L.url,L.url.split("p=")[1]));
+         sel=boards.length-1;render();}
+       else alert("完整分层失败");
+     }finally{hideLoad();}
+     return;
+   }
+   const c=prompt("指定拆分层数(留空=自动全部)","");
    showLoad("拆分图层中…");
    try{const body={path:bd.path,op:"split"};if(c&&parseInt(c)>0)body.count=parseInt(c);
      const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -427,6 +459,17 @@ class _Handler(BaseHTTPRequestHandler):
             code, _ = _run_cli(["edit", str(src), "--prompt", data.get("prompt", ""), "--out", str(outp)])
             self._send(200, json.dumps({"ok": code == 0,
                 "urls": [url(outp)] if code == 0 else []}).encode())
+        elif op == "export":
+            fmt = (data.get("format") or "png").lower()
+            if fmt not in ("png", "jpg", "webp"):
+                fmt = "png"
+            ext = "jpg" if fmt == "jpg" else fmt
+            outp = outdir / f"export.{ext}"
+            im = Image.open(src)
+            if fmt == "jpg":
+                im = im.convert("RGB")
+            im.save(outp, "WEBP" if fmt == "webp" else fmt.upper())
+            self._send(200, json.dumps({"ok": True, "urls": [url(outp)]}).encode())
         elif op == "crop":
             box = data.get("box")
             try:
