@@ -760,20 +760,29 @@ class _Handler(BaseHTTPRequestHandler):
             new = data.get("text", "")
             old = data.get("old", "")
             outp = outdir / "replaced.png"
-            # 云端风格一致替换(优先):整图+定向 prompt,保留原字体/颜色/位置
+            # 云端风格一致替换(区域回填):只裁文字区域送云端,缩放贴回原图,
+            # 文字区以外逐像素保留原图(解决整图重绘改变分辨率/构图的问题)
             from layerize.fill import (_modelscope_token, _modelscope_edit,
                                        _encode_for_modelscope)
-            if _modelscope_token() and old:
+            if _modelscope_token() and old and box:
                 try:
-                    prompt = (f"Replace the text '{old}' with '{new}' in this image. "
-                              f"Keep the exact same font, color, size, position and style as the original text. "
-                              f"Do not change anything else in the image.")
                     im = Image.open(src).convert("RGB")
-                    # ModelScope 输入上限 2048x2048,超限先降采样
-                    if max(im.size) > 2048:
-                        im.thumbnail((2048, 2048))
-                    data, mime = _encode_for_modelscope(im)
+                    xs = [p[0] for p in box]; ys = [p[1] for p in box]
+                    x0, x1 = int(min(xs)), int(max(xs)); y0, y1 = int(min(ys)), int(max(ys))
+                    pad = 48
+                    cx0, cy0 = max(0, x0 - pad), max(0, y0 - pad)
+                    cx1, cy1 = min(im.width, x1 + pad), min(im.height, y1 + pad)
+                    crop = im.crop((cx0, cy0, cx1, cy1))
+                    if max(crop.size) > 2048:
+                        crop.thumbnail((2048, 2048))
+                    data, mime = _encode_for_modelscope(crop)
+                    prompt = (f"Replace the text '{old}' with '{new}' in this cropped image. "
+                              f"Keep the exact same font, color, size, position and style as the original text. "
+                              f"Do not change anything else.")
                     _modelscope_edit(data, mime, prompt, outp, poll_timeout=300)
+                    edited = Image.open(outp).convert("RGB").resize((cx1 - cx0, cy1 - cy0))
+                    res = im.copy(); res.paste(edited, (cx0, cy0))
+                    res.save(outp)
                     self._send(200, json.dumps({"ok": True, "urls": [url(outp)],
                                                 "backend": "cloud"}).encode())
                     return

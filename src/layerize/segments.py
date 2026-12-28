@@ -34,7 +34,21 @@ def person_mask(img: Image.Image) -> np.ndarray:
         mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])])(img)[None]
     with torch.no_grad():
         cls = _person_model()(x)["out"].argmax(1)[0].numpy()
-    return cls == COCO_PERSON
+    m = cls == COCO_PERSON
+    return _refine_mask(m)
+
+
+def _refine_mask(m: "np.ndarray") -> "np.ndarray":
+    """形态学闭运算+填洞,减少半空/破洞的人物层。"""
+    import cv2
+    u8 = (m.astype(np.uint8)) * 255
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    u8 = cv2.morphologyEx(u8, cv2.MORPH_CLOSE, k)
+    # 填洞:取反再闭再取反
+    inv = cv2.bitwise_not(u8)
+    inv = cv2.morphologyEx(inv, cv2.MORPH_CLOSE, k)
+    u8 = cv2.bitwise_not(inv)
+    return u8 > 127
 
 
 def salient_mask(src: Path, model_dir: Path, res: int = 1024) -> np.ndarray:
