@@ -163,6 +163,7 @@ input[type=file]{display:none}
 <div class="modal" id="tform" hidden><div class="mbox" style="max-height:70vh;overflow:auto;min-width:360px">
  <div style="font-size:13px;font-weight:600">文字替换(已识别,可编辑后应用)</div>
  <div id="trows" style="display:flex;flex-direction:column;gap:8px"></div>
+ <label class="tgl" style="font-size:12px"><input type="checkbox" id="tcloud"> 使用云端(风格更接近,但可能改变周边/字体;默认本地擦除保留场景)</label>
  <div class="mrow"><button class="btn primary" id="tok">应用</button><button class="btn" id="tcancel">取消</button></div>
 </div></div>
 <div class="loading" id="loading" hidden><div class="spin"></div>
@@ -412,9 +413,10 @@ async function openTextForm(bd){
    const changed=inputs.filter(o=>document.contains(o.inp)&&o.inp.value.trim()&&o.inp.value!==o.orig);
    if(!changed.length){$("tform").hidden=true;return;}
    $("tform").hidden=true;showLoad("替换文字中…");
+   const mode=$("tcloud").checked?"cloud":"local";
    try{for(const o of changed){
      const rr=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({path:active(bd).path,op:"replace_text",box:o.box,old:o.orig,text:o.inp.value.trim()})})).json();
+       body:JSON.stringify({path:active(bd).path,op:"replace_text",box:o.box,old:o.orig,text:o.inp.value.trim(),mode})})).json();
      if(rr.ok){hist();const nb={id:uid(),name:bd.name+"·改",url:rr.urls[0],path:rr.urls[0].split("p=")[1],items:[]};
        place(nb);sel={b:boards.length-1,i:-1};render();}
      else alert("替换失败:"+ (rr.guide||""));}
@@ -769,7 +771,8 @@ class _Handler(BaseHTTPRequestHandler):
             # 文字区以外逐像素保留原图(解决整图重绘改变分辨率/构图的问题)
             from layerize.fill import (_modelscope_token, _modelscope_edit,
                                        _encode_for_modelscope)
-            if _modelscope_token() and old and box:
+            # 默认本地擦除(逐像素保留场景);仅显式 mode=cloud 才走云端风格版
+            if data.get("mode") == "cloud" and _modelscope_token() and old and box:
                 try:
                     im = Image.open(src).convert("RGB")
                     xs = [p[0] for p in box]; ys = [p[1] for p in box]
