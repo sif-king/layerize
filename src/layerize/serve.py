@@ -229,6 +229,10 @@ fetch("/caps").then(r=>r.json()).then(c=>{caps=c;
   $("capnote").textContent="部分功能需接入模型："+miss.map(([k,v])=>v.label+"→"+v.guide).join("；");}
  render();
 }).catch(()=>{});
+fetch("/list").then(r=>r.json()).then(ls=>{
+ if(!boards.length&&ls.length){ls.forEach((it,i)=>boards.push(
+   {name:it.name,url:it.url,path:it.path,w:it.w,h:it.h,x:60+i*400,y:60}));render();}
+}).catch(()=>{});
 applyT();
 </script></body></html>"""
 
@@ -262,6 +266,17 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/caps":
             from .capabilities import check_capabilities
             self._send(200, json.dumps(check_capabilities()).encode())
+        elif u.path == "/list":
+            from PIL import Image
+            items = []
+            for p in sorted(self.base_out.glob("upload*.png")):
+                try:
+                    w, h = Image.open(p).size
+                except Exception:
+                    continue
+                items.append({"name": p.stem, "url": f"/file?p={p.name}",
+                              "path": p.name, "w": w, "h": h})
+            self._send(200, json.dumps(items).encode())
         elif u.path == "/file":
             q = urllib.parse.parse_qs(u.query)
             rel = (q.get("p") or [""])[0]
