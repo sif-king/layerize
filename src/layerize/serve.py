@@ -67,6 +67,8 @@ body{margin:0;background:var(--bg);color:var(--text);
 .canvas img{max-width:92%;max-height:92%;box-shadow:0 4px 24px rgba(0,0,0,.5);}
 .hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
   color:var(--muted);font-size:13px;pointer-events:none;}
+.capnote{background:#3a2d1f;border-bottom:1px solid #6b4a2b;color:#e8c39e;
+  font-size:12.5px;padding:8px 14px;}
 /* 右侧编辑面板 */
 .props{width:250px;background:var(--panel);border-left:1px solid var(--line);
   padding:12px;display:flex;flex-direction:column;gap:10px;}
@@ -95,6 +97,7 @@ input[type=file]{display:none;}
   <label class="tgl"><input type="checkbox" id="elemAuto">拆成多个元件</label>
   <div class="zoom"><button id="zout">−</button><span id="zpct">100%</span><button id="zin">+</button></div>
 </div>
+<div class="capnote" id="capnote" hidden></div>
 <div class="app">
   <aside class="layers"><div class="hd"><span>图层</span><span id="lcount"></span></div>
     <div id="llist"></div></aside>
@@ -178,6 +181,12 @@ $("apply").onclick=async()=>{
     else{$("pname").textContent="编辑未通过校验，未应用";}
   }finally{hideLoad();}
 };
+fetch("/caps").then(r=>r.json()).then(c=>{
+  const miss=Object.entries(c).filter(([k,v])=>!v.available&&v.deps!=="none"&&v.guide);
+  if(miss.length){const n=$("capnote");n.hidden=false;
+    n.textContent="部分功能需接入模型："+miss.map(([k,v])=>v.label+"→"+v.guide).join("；");}
+  if(c.edit&&!c.edit.available){const b=$("apply");if(b){b.disabled=true;b.title=c.edit.guide;}}
+}).catch(()=>{});
 </script></body></html>"""
 
 
@@ -207,6 +216,10 @@ class _Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/":
             self._send(200, _HTML.encode(), "text/html; charset=utf-8")
+        elif u.path == "/caps":
+            from .capabilities import check_capabilities
+
+            self._send(200, json.dumps(check_capabilities()).encode())
         elif u.path == "/file":
             q = urllib.parse.parse_qs(u.query)
             rel = (q.get("p") or [""])[0]

@@ -238,6 +238,40 @@ def cmd_edit(args: argparse.Namespace) -> None:
     print(f"EDIT_OK {out}")
 
 
+def cmd_caps(args: argparse.Namespace) -> None:
+    from .capabilities import check_capabilities
+
+    print(json.dumps(check_capabilities(), ensure_ascii=False, indent=2))
+
+
+def cmd_crop(args: argparse.Namespace) -> None:
+    inp = Path(args.input)
+    if not inp.exists():
+        _fail(f"输入图不存在: {inp}")
+    try:
+        x, y, w, h = (int(v) for v in args.box.split(","))
+    except ValueError:
+        _fail(f"--box 格式应为 x,y,w,h,收到: {args.box}")
+    out = Path(args.out)
+    Image.open(inp).convert("RGBA").crop((x, y, x + w, y + h)).save(out)
+    print(f"CROP_OK {out}")
+
+
+def cmd_export(args: argparse.Namespace) -> None:
+    inp = Path(args.input)
+    if not inp.exists():
+        _fail(f"输入图不存在: {inp}")
+    fmt = args.format.lower()
+    if fmt not in ("png", "jpg", "webp"):
+        _fail(f"--format 仅支持 png/jpg/webp,收到: {fmt}")
+    im = Image.open(inp)
+    out = Path(args.out)
+    if fmt == "jpg":
+        im = im.convert("RGB")
+    im.save(out, "WEBP" if fmt == "webp" else fmt.upper())
+    print(f"EXPORT_OK {out}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="layerize", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -261,6 +295,18 @@ def main() -> None:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
     s.set_defaults(fn=cmd_serve)
+    c = sub.add_parser("caps", help="打印各能力可用性+依赖+引导(门控用)")
+    c.set_defaults(fn=cmd_caps)
+    cr = sub.add_parser("crop", help="裁剪(纯本地,无模型依赖)")
+    cr.add_argument("input")
+    cr.add_argument("--box", required=True, help="x,y,w,h")
+    cr.add_argument("--out", required=True)
+    cr.set_defaults(fn=cmd_crop)
+    ex = sub.add_parser("export", help="导出 png/jpg/webp(纯本地)")
+    ex.add_argument("input")
+    ex.add_argument("--format", default="png", choices=["png", "jpg", "webp"])
+    ex.add_argument("--out", required=True)
+    ex.set_defaults(fn=cmd_export)
     args = ap.parse_args()
     args.fn(args)
 
