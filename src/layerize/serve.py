@@ -86,6 +86,11 @@ align-items:center;justify-content:center;cursor:zoom-out}
 .loading{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:50;display:flex;
 flex-direction:column;align-items:center;justify-content:center;gap:12px}
 .loading[hidden]{display:none}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:70;display:flex;align-items:center;justify-content:center}
+.modal[hidden]{display:none}
+.mbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:320px;display:flex;flex-direction:column;gap:10px}
+.mbox input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px}
+.mrow{display:flex;gap:8px;justify-content:flex-end}
 .spin{width:36px;height:36px;border:4px solid rgba(255,255,255,.2);border-top-color:var(--blue);
 border-radius:50%;animation:sp .9s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -106,11 +111,22 @@ input[type=file]{display:none}
 <div class="lp" id="lp"></div>
 <div class="lightbox" id="lightbox" hidden><img id="lbimg"></div>
 <input type="file" id="file" accept="image/*">
+<div class="modal" id="modal" hidden><div class="mbox">
+ <div id="mtext" style="font-size:13px"></div>
+ <input id="minput">
+ <div class="mrow"><button class="btn" id="mok">确定</button><button class="btn" id="mcancel">取消</button></div>
+</div></div>
 <div class="loading" id="loading" hidden><div class="spin"></div>
  <div id="ltxt">处理中…</div><div id="ltime" style="color:var(--muted);font-size:12px">0s</div></div>
 <script>
 const $=id=>document.getElementById(id);
 let boards=[],sel=-1,zoom=1,panX=60,panY=60,undoS=[],redoS=[],imgData=null,lastRun=null,timer=null,caps={};
+/* 自定义弹窗(webview 里原生 confirm/prompt 不可靠) */
+function askBox(text,def,showInput){return new Promise(res=>{
+ $("mtext").textContent=text;const inp=$("minput");
+ inp.hidden=!showInput;inp.value=def||"";$("modal").hidden=false;
+ $("mok").onclick=()=>{$("modal").hidden=true;res(showInput?inp.value:true);};
+ $("mcancel").onclick=()=>{$("modal").hidden=true;res(null);};});}
 function showLoad(t){$("loading").hidden=false;$("ltxt").textContent=t;let s=0;
  $("ltime").textContent="0s";clearInterval(timer);
  timer=setInterval(()=>{$("ltime").textContent=(++s)+"s"},1000);}
@@ -119,15 +135,20 @@ function hist(){undoS.push(JSON.stringify(boards));redoS=[];}
 function undo(){if(!undoS.length)return;redoS.push(JSON.stringify(boards));boards=JSON.parse(undoS.pop());render();}
 function redo(){if(!redoS.length)return;undoS.push(JSON.stringify(boards));boards=JSON.parse(redoS.pop());render();}
 $("undo").onclick=undo;$("redo").onclick=redo;
+function updateChrome(){document.querySelectorAll(".opbar").forEach(o=>{
+ o.style.transform=`translateX(-50%) scale(${1/zoom})`;});}
 function applyT(){$("world").style.transform=`translate(${panX}px,${panY}px) scale(${zoom})`;
- $("zpct").textContent=$("fpct").textContent=Math.round(zoom*100)+"%";}
+ $("zpct").textContent=$("fpct").textContent=Math.round(zoom*100)+"%";updateChrome();}
 $("zin").onclick=()=>setZoom(zoom*1.25);$("zout").onclick=()=>setZoom(zoom/1.25);
 function setZoom(nz){const r=$("stage").getBoundingClientRect();const cx=r.width/2,cy=r.height/2;
  nz=Math.min(4,Math.max(.1,nz));panX=cx-(cx-panX)*(nz/zoom);panY=cy-(cy-panY)*(nz/zoom);zoom=nz;applyT();}
+/* 滚轮=平移画布;Ctrl/⌘+滚轮=缩放(避免拖平移误触缩放) */
 $("stage").addEventListener("wheel",e=>{e.preventDefault();
- const r=$("stage").getBoundingClientRect();const cx=e.clientX-r.left,cy=e.clientY-r.top;
- const nz=Math.min(4,Math.max(.1,zoom*(e.deltaY<0?1.1:0.9)));
- panX=cx-(cx-panX)*(nz/zoom);panY=cy-(cy-panY)*(nz/zoom);zoom=nz;applyT();},{passive:false});
+ if(e.ctrlKey||e.metaKey){const r=$("stage").getBoundingClientRect();
+  const cx=e.clientX-r.left,cy=e.clientY-r.top;
+  const nz=Math.min(4,Math.max(.1,zoom*(e.deltaY<0?1.1:0.9)));
+  panX=cx-(cx-panX)*(nz/zoom);panY=cy-(cy-panY)*(nz/zoom);zoom=nz;applyT();}
+ else{panX-=e.deltaX;panY-=e.deltaY;applyT();}},{passive:false});
 let panning=false,px=0,py=0;
 $("stage").addEventListener("mousedown",e=>{if(e.target.closest(".ab"))return;
  panning=true;px=e.clientX;py=e.clientY;$("stage").classList.add("grabbing");});
@@ -145,15 +166,25 @@ $("file").onchange=async e=>{
  if(r.ok){hist();place({name:f.name,url:r.url,path:r.path,w:r.w,h:r.h});sel=boards.length-1;render();}
  else $("hint").textContent="上传失败";
 };
+function estW(bd){return Math.min(bd.w||320,320)+24;}
+function estH(bd){return Math.min(bd.h||320,320)+60;}
+/* 新画板不与现有重叠:被压住的右侧画板往右移 */
+function avoidOverlap(nb){boards.forEach(b=>{if(b===nb)return;
+ const ox=nb.x<b.x+estW(b)&&b.x<nb.x+estW(nb);
+ const oy=nb.y<b.y+estH(b)&&b.y<nb.y+estH(nb);
+ if(ox&&oy)b.x=nb.x+estW(nb)+40;});}
 function place(bd){if(!boards.length){bd.x=60;bd.y=60;}
- else{const l=boards[boards.length-1];bd.x=l.x+400;bd.y=l.y;}boards.push(bd);}
+ else{const l=boards[boards.length-1];bd.x=l.x+estW(l)+40;bd.y=l.y;}
+ boards.push(bd);avoidOverlap(bd);}
 /* 画板拖动(pointer):区分点击选中与拖拽移动 */
 let dragI=-1,dragOX=0,dragOY=0,moved=false;
 function startDrag(i,e){dragI=i;moved=false;dragOX=e.clientX-boards[i].x*zoom;dragOY=e.clientY-boards[i].y*zoom;}
 window.addEventListener("pointermove",e=>{if(dragI<0)return;e.preventDefault();moved=true;
- boards[dragI].x=(e.clientX-dragOX)/zoom;boards[dragI].y=(e.clientY-dragOY)/zoom;
+ let nx=(e.clientX-dragOX)/zoom,ny=(e.clientY-dragOY)/zoom;
+ if(snapOn){nx=g(nx);ny=g(ny);} /* 拖动实时吸附 */
+ boards[dragI].x=nx;boards[dragI].y=ny;
  const el=document.querySelectorAll(".ab")[dragI];
- if(el){el.style.left=boards[dragI].x+"px";el.style.top=boards[dragI].y+"px";}});
+ if(el){el.style.left=nx+"px";el.style.top=ny+"px";}});
 let snapOn=true;const GRID=20;const g=v=>Math.round(v/GRID)*GRID;
 $("snap").onclick=()=>{snapOn=!snapOn;$("snap").textContent="吸附:"+(snapOn?"开":"关");};
 window.addEventListener("pointerup",()=>{if(dragI<0)return;
@@ -168,7 +199,7 @@ $("tidy").onclick=()=>{hist();
   boards[i].x=snapOn?g(x):x;boards[i].y=snapOn?g(y):y;x+=w+gap;rowH=Math.max(rowH,h);});
  render();};
 async function doExport(bd){if(!bd.path){dl(bd);return;}
- const f=prompt("导出格式:png / jpg / webp","png");if(!f)return;
+ const f=await askBox("导出格式:png / jpg / webp","png",true);if(!f)return;
  showLoad("导出中…");
  try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({path:bd.path,op:"export",format:f})})).json();
@@ -176,7 +207,7 @@ async function doExport(bd){if(!bd.path){dl(bd);return;}
      a.download=bd.name+"."+(f==="jpg"?"jpg":f);a.click();}
    else alert("导出失败");}finally{hideLoad();}
 }
-const OPS=[["背景移除","mat"],["文字替换","edit"],["拆分图层","split"],["裁剪","crop"],["导出","export"],["删除","delete"]];
+const OPS=[["背景移除","mat"],["文字替换","edit"],["拆分图层","split"],["裁剪","crop"],["导出","export"],["文件夹","folder"],["删除","delete"]];
 function render(){
  $("hint").style.display=boards.length?"none":"flex";
  const w=$("world");w.innerHTML="";
@@ -187,6 +218,7 @@ function render(){
   OPS.forEach(([lab,op])=>{
    const btn=document.createElement("button");btn.textContent=lab;
    if(op==="export"){btn.onclick=ev=>{ev.stopPropagation();doExport(bd);};return;}
+   if(op==="folder"){btn.onclick=ev=>{ev.stopPropagation();doFolder(bd);};return;}
    if(op==="delete"){btn.onclick=ev=>{ev.stopPropagation();hist();boards.splice(i,1);
      sel=Math.max(0,Math.min(sel,boards.length-1));render();};return;}
    if(!bd.path){btn.disabled=true;return;}
@@ -206,26 +238,30 @@ function render(){
  renderLayers();
  $("undo").disabled=!undoS.length;$("redo").disabled=!redoS.length;
 }
+async function doFolder(bd){if(!bd.path){alert("该画板无对应文件");return;}
+ const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({path:bd.path,op:"openfolder"})})).json();
+ if(!r.ok)alert(r.guide||"打开文件夹失败");}
 function dl(bd){if(!bd.url)return;const a=document.createElement("a");a.href=bd.url;
  a.download=bd.name+".png";a.click();}
 async function doOp(bd,op){
- if(op==="edit"){const p=prompt("文字替换指令(新文字,风格保持)","");if(!p)return;
+ if(op==="edit"){const p=await askBox("文字替换指令(新文字,风格保持)","",true);if(!p)return;
    showLoad("文字替换中…");
    try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
      body:JSON.stringify({path:bd.path,op:"edit",prompt:p})})).json();
-     if(r.ok){hist();r.urls.forEach(u=>boards.push({name:bd.name+"·改",url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y}));sel=boards.length-1;render();}
+     if(r.ok){hist();r.urls.forEach(u=>{const b2={name:bd.name+"·改",url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
      else alert(r.guide||"编辑未通过");}finally{hideLoad();}
    return;}
- if(op==="crop"){const box=prompt("裁剪 x,y,w,h","0,0,512,512");if(!box)return;
+ if(op==="crop"){const box=await askBox("裁剪 x,y,w,h","0,0,512,512",true);if(!box)return;
    const parts=box.split(",").map(v=>parseInt(v));if(parts.length!==4||parts.some(isNaN)){alert("格式 x,y,w,h");return;}
    showLoad("裁剪中…");
    try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
      body:JSON.stringify({path:bd.path,op:"crop",box:parts})})).json();
-     if(r.ok){hist();boards.push({name:bd.name+"·裁",url:r.urls[0],path:r.urls[0].split("p=")[1],x:bd.x+400,y:bd.y});sel=boards.length-1;render();}
+     if(r.ok){hist();const b2={name:bd.name+"·裁",url:r.urls[0],path:r.urls[0].split("p=")[1],x:bd.x+400,y:bd.y};boards.push(b2);avoidOverlap(b2);sel=boards.length-1;render();}
      else alert(r.guide||"裁剪失败");}finally{hideLoad();}
    return;}
  if(op==="split"){
-   if(confirm("补全背景并分层出PSD?(确定=完整分层,取消=只拆元件)")){
+   if(await askBox("补全背景并分层出PSD?",null,false)){
      showLoad("完整分层中…(补全+PSD,较慢)");
      try{
        const buf=await(await fetch(bd.url)).arrayBuffer();
@@ -234,7 +270,8 @@ async function doOp(bd,op){
        const r=await(await fetch("/run",{method:"POST",headers:{"Content-Type":"application/json"},
          body:JSON.stringify({image_b64:btoa(bin),fill:"auto",elements:"auto"})})).json();
        if(r.composite||(r.layers&&r.layers.length)){hist();let i=0;
-         const add=(n,u,p)=>{boards.push({name:n,url:u,path:p,x:bd.x+400+i*80,y:bd.y+i*80});i++;};
+         const add=(n,u,p)=>{const bd2={name:n,url:u,path:p,x:bd.x+400+i*80,y:bd.y+i*80};
+           boards.push(bd2);avoidOverlap(bd2);i++;};
          if(r.composite)add(bd.name+"·合成",r.composite,null);
          (r.layers||[]).forEach(L=>add(L.name.replace(/^layer_\\d_/,""),L.url,L.url.split("p=")[1]));
          sel=boards.length-1;render();}
@@ -242,18 +279,18 @@ async function doOp(bd,op){
      }finally{hideLoad();}
      return;
    }
-   const c=prompt("指定拆分层数(留空=自动全部)","");
+   const c=await askBox("指定拆分层数(留空=自动全部)","",true);
    showLoad("拆分图层中…");
    try{const body={path:bd.path,op:"split"};if(c&&parseInt(c)>0)body.count=parseInt(c);
      const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
        body:JSON.stringify(body)})).json();
-     if(r.ok){hist();let k=0;r.urls.forEach(u=>{boards.push({name:bd.name+"·件"+(++k),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*40});});sel=boards.length-1;render();}
+     if(r.ok){hist();let k=0;r.urls.forEach(u=>{const b2={name:bd.name+"·件"+(++k),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*40};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
      else alert(r.guide||"拆分失败");}finally{hideLoad();}
    return;}
  showLoad(op==="mat"?"背景移除中…":"拆分图层中…");
  try{const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({path:bd.path,op})})).json();
-   if(r.ok){hist();let k=0;r.urls.forEach(u=>{boards.push({name:(op==="mat"?bd.name+"·抠":bd.name+"·件"+(++k)),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*80});});sel=boards.length-1;render();}
+   if(r.ok){hist();let k=0;r.urls.forEach(u=>{const b2={name:(op==="mat"?bd.name+"·抠":bd.name+"·件"+(++k)),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*80};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
    else alert(r.guide||"操作失败");}finally{hideLoad();}
 }
 function renderLayers(){
@@ -374,7 +411,18 @@ class _Handler(BaseHTTPRequestHandler):
         layers = []
         ldir = outdir / "out" / "layers"
         if ldir.exists():
+            # 画布显示用:元件层裁剪到 alpha 包围盒消除大空白(PSD/验收仍用原层)
+            import numpy as _np
             for f in sorted(ldir.glob("layer_*.png")):
+                try:
+                    im = Image.open(f).convert("RGBA")
+                    aa = _np.asarray(im)[..., 3]
+                    ys, xs = _np.where(aa > 8)
+                    if len(xs):
+                        im.crop((int(xs.min()), int(ys.min()),
+                                 int(xs.max()) + 1, int(ys.max()) + 1)).save(f)
+                except Exception:
+                    pass
                 layers.append({"name": f.name,
                                "url": f"/file?p={run_id}/out/layers/{f.name}"})
         self._send(200, json.dumps({
@@ -459,6 +507,13 @@ class _Handler(BaseHTTPRequestHandler):
             code, _ = _run_cli(["edit", str(src), "--prompt", data.get("prompt", ""), "--out", str(outp)])
             self._send(200, json.dumps({"ok": code == 0,
                 "urls": [url(outp)] if code == 0 else []}).encode())
+        elif op == "openfolder":
+            import subprocess as sp
+            try:
+                sp.run(["open", str(src.parent)], check=False, timeout=10)
+                self._send(200, json.dumps({"ok": True}).encode())
+            except Exception as e:
+                self._send(200, json.dumps({"ok": False, "guide": str(e)}).encode())
         elif op == "export":
             fmt = (data.get("format") or "png").lower()
             if fmt not in ("png", "jpg", "webp"):
