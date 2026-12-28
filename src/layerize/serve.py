@@ -66,6 +66,9 @@ background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:
 .opbar button{background:transparent;border:0;color:var(--text);font-size:12px;padding:5px 8px;
 border-radius:6px;cursor:pointer}
 .opbar button:hover{background:#3a3a40}.opbar button:disabled{opacity:.4}
+.minimap{position:fixed;left:16px;bottom:16px;width:170px;height:110px;background:var(--panel);
+border:1px solid var(--line);border-radius:10px;z-index:8;overflow:hidden}
+.minimap .mm{position:absolute;background:var(--blue);opacity:.45;border-radius:2px;cursor:pointer}
 .fab{position:fixed;right:16px;bottom:16px;display:flex;gap:6px;align-items:center;
 background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px;z-index:8}
 .fab button{background:transparent;border:0;color:var(--text);width:30px;height:30px;border-radius:7px;cursor:pointer}
@@ -107,6 +110,7 @@ input[type=file]{display:none}
 <div class="capnote" id="capnote" hidden></div>
 <div class="stage" id="stage"><div class="world" id="world"></div>
  <div class="hint" id="hint">上传图片后点「拆分图层」;拖拽平移、滚轮缩放、双击看大图</div></div>
+<div class="minimap" id="minimap" hidden></div>
 <div class="fab"><button id="btLayers" title="图层">▤</button><span class="pct" id="fpct">100%</span></div>
 <div class="lp" id="lp"></div>
 <div class="lightbox" id="lightbox" hidden><img id="lbimg"></div>
@@ -125,6 +129,11 @@ input[type=file]{display:none}
  </select>
  <label style="font-size:12px;color:var(--muted)">层数(只拆元件时填,留空=自动全部)</label>
  <input id="scount" placeholder="留空=自动">
+ <label style="font-size:12px;color:var(--muted)">质量</label>
+ <select id="sq" style="background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px">
+  <option value="1024">标准(更精细)</option>
+  <option value="512">快速(更快)</option>
+ </select>
  <div class="mrow"><button class="btn primary" id="sok">确定</button><button class="btn" id="scancel">取消</button></div>
 </div></div>
 <div class="loading" id="loading" hidden><div class="spin"></div>
@@ -141,7 +150,8 @@ function askBox(text,def,showInput){return new Promise(res=>{
 /* 拆分单一表单(明文填写,不叠多层确认) */
 function splitForm(){return new Promise(res=>{
  $("scount").value="";$("sform").hidden=false;
- $("sok").onclick=()=>{$("sform").hidden=true;res({mode:$("smode").value,count:$("scount").value});};
+ $("sok").onclick=()=>{$("sform").hidden=true;
+   res({mode:$("smode").value,count:$("scount").value,res:$("sq").value});};
  $("scancel").onclick=()=>{$("sform").hidden=true;res(null);};});}
 function showLoad(t){$("loading").hidden=false;$("ltxt").textContent=t;let s=0;
  $("ltime").textContent="0s";clearInterval(timer);
@@ -252,8 +262,23 @@ function render(){
   w.appendChild(d);
  });
  renderLayers();
+ renderMinimap();
  $("undo").disabled=!undoS.length;$("redo").disabled=!redoS.length;
 }
+function renderMinimap(){const mm=$("minimap");if(!mm)return;mm.innerHTML="";
+ if(!boards.length){mm.hidden=true;return;}mm.hidden=false;
+ let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+ boards.forEach(b=>{minx=Math.min(minx,b.x);miny=Math.min(miny,b.y);
+  maxx=Math.max(maxx,b.x+estW(b));maxy=Math.max(maxy,b.y+estH(b));});
+ const W=170,H=110,pad=8;
+ const s=Math.min((W-2*pad)/Math.max(1,maxx-minx),(H-2*pad)/Math.max(1,maxy-miny));
+ boards.forEach((b,i)=>{const d=document.createElement("div");d.className="mm";
+  d.style.left=(pad+(b.x-minx)*s)+"px";d.style.top=(pad+(b.y-miny)*s)+"px";
+  d.style.width=Math.max(4,estW(b)*s)+"px";d.style.height=Math.max(4,estH(b)*s)+"px";
+  if(i===sel)d.style.opacity=1;
+  d.onclick=()=>{const r=$("stage").getBoundingClientRect();
+   panX=r.width/2-(b.x+estW(b)/2)*zoom;panY=r.height/2-(b.y+estH(b)/2)*zoom;applyT();};
+  mm.appendChild(d);});}
 async function doFolder(bd){if(!bd.path){alert("该画板无对应文件");return;}
  const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({path:bd.path,op:"openfolder"})})).json();
@@ -285,7 +310,7 @@ async function doOp(bd,op){
        let bin="";const bs=new Uint8Array(buf);
        for(let i=0;i<bs.length;i+=8192)bin+=String.fromCharCode.apply(null,bs.subarray(i,i+8192));
        const r=await(await fetch("/run",{method:"POST",headers:{"Content-Type":"application/json"},
-         body:JSON.stringify({image_b64:btoa(bin),fill:"auto",elements:"auto"})})).json();
+         body:JSON.stringify({image_b64:btoa(bin),fill:"auto",elements:"auto",res:f.res})})).json();
        if(r.composite||(r.layers&&r.layers.length)){hist();let i=0;
          const add=(n,u,p)=>{const bd2={name:n,url:u,path:p,x:bd.x+400+i*80,y:bd.y+i*80};
            boards.push(bd2);avoidOverlap(bd2);i++;};
@@ -297,7 +322,7 @@ async function doOp(bd,op){
      return;
    }
    showLoad("拆分图层中…");
-   try{const body={path:bd.path,op:"split"};if(f.count&&parseInt(f.count)>0)body.count=parseInt(f.count);
+   try{const body={path:bd.path,op:"split",res:f.res};if(f.count&&parseInt(f.count)>0)body.count=parseInt(f.count);
      const r=await(await fetch("/op",{method:"POST",headers:{"Content-Type":"application/json"},
        body:JSON.stringify(body)})).json();
      if(r.ok){hist();let k=0;r.urls.forEach(u=>{const b2={name:bd.name+"·件"+(++k),url:u,path:u.split("p=")[1],x:bd.x+400,y:bd.y+k*40};boards.push(b2);avoidOverlap(b2);});sel=boards.length-1;render();}
@@ -415,7 +440,7 @@ class _Handler(BaseHTTPRequestHandler):
         exit_code, _ = _run_cli(["run", str(inp), "--out", str(outdir / "out"),
                                  "--fill", data.get("fill", "auto"),
                                  "--elements", data.get("elements", "single"),
-                                 "--res", "1024"])
+                                 "--res", str(data.get("res", 1024))])
         report = {}
         rp = outdir / "out" / "report.json"
         if rp.exists():
@@ -490,7 +515,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not (md / "model.safetensors").exists():
                 self._send(200, json.dumps({"ok": False, "guide": "BiRefNet 权重缺失"}).encode())
                 return
-            st = matte(src, outdir / "m", md, 1024)
+            st = matte(src, outdir / "m", md, int(data.get("res", 1024)))
             comps = sort_top_to_bottom(split_components(st["mask"]))
             if not comps:
                 self._send(200, json.dumps({"ok": False, "guide": "未识别到显著元件"}).encode())
