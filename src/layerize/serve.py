@@ -3,8 +3,8 @@
 CLI 是编程/编排接口;本模块补「支持而非唯一」的可视化操作面——一个浏览器可打开的
 本地页面,不依赖某个 agent 的私有画布渲染器(Codex/Hermes/人 都能打开)。
 
-流程:选图 → 分层 → 看图层/合成/验收 → 点某层「编辑」→ 看结果。
-实现:stdlib http.server + 内嵌 HTML;后端 subprocess 调同一套 CLI(真实路径,不绕逻辑)。
+界面仿 WorkBuddy 画布:顶部操作栏 + 图片卡片网格(每卡顶部一行操作栏)+ loading 遮罩。
+后端 subprocess 调同一套 CLI(真实路径,不绕逻辑)。
 """
 from __future__ import annotations
 
@@ -26,149 +26,156 @@ _HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>layerize · 图层画布</title>
 <style>
-:root{
-  --bg:#f5f6f8; --card:#ffffff; --line:#e6e8ec; --text:#1f2329; --muted:#8a919c;
-  --blue:#2563eb; --blue-soft:#eff4ff; --radius:14px;
-  --shadow:0 1px 2px rgba(16,24,40,.05),0 4px 16px rgba(16,24,40,.06);
-}
-@media (prefers-color-scheme:dark){
-  :root{--bg:#101216; --card:#181b21; --line:#262a32; --text:#e7e9ee; --muted:#8b93a1;
-        --blue:#3b82f6; --blue-soft:#1b2537; --shadow:0 1px 2px rgba(0,0,0,.4);}
-}
+:root{--bg:#f2f3f5;--card:#fff;--line:#e5e6eb;--text:#1d2129;--muted:#86909c;
+  --blue:#165dff;--blue-soft:#e8f3ff;--r:10px;--sh:0 1px 4px rgba(0,0,0,.06);}
+@media (prefers-color-scheme:dark){:root{--bg:#17171a;--card:#232324;--line:#333;
+  --text:#e5e6eb;--muted:#86909c;--blue:#4080ff;--blue-soft:#1d2a45;--sh:0 1px 4px rgba(0,0,0,.4);}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);
   font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
-.wrap{max-width:1080px;margin:0 auto;padding:28px 20px 60px;}
-header{display:flex;align-items:baseline;gap:10px;margin-bottom:22px;}
-header h1{font-size:20px;font-weight:700;margin:0;letter-spacing:.2px;}
-header .sub{color:var(--muted);font-size:13px;}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
-  box-shadow:var(--shadow);padding:20px;margin-bottom:18px;}
-.drop{border:1.5px dashed var(--line);border-radius:12px;padding:34px 20px;text-align:center;
-  cursor:pointer;transition:.15s;}
-.drop:hover,.drop.over{border-color:var(--blue);background:var(--blue-soft);}
-.drop .ico{font-size:30px;}
-.drop b{display:block;margin-top:8px;font-size:15px;}
-.drop span{color:var(--muted);font-size:13px;}
-.opts{display:flex;gap:14px;margin:16px 0;flex-wrap:wrap;}
-.opt{flex:1;min-width:240px;display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);
-  border-radius:10px;padding:12px;cursor:pointer;}
-.opt input{margin-top:3px;width:16px;height:16px;accent-color:var(--blue);}
-.opt b{font-size:14px;}
-.opt i{display:block;color:var(--muted);font-size:12.5px;font-style:normal;margin-top:2px;}
-.go{width:100%;background:var(--blue);color:#fff;border:0;border-radius:10px;
-  padding:12px;font-size:15px;font-weight:600;cursor:pointer;}
-.go:disabled{opacity:.55;cursor:default;}
-.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;}
-.chip{font-size:12.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);}
-.chip.ok{background:#e8f7ee;color:#1a7f4b;border-color:#bfe6cf;}
-.chip.bad{background:#fdecec;color:#b42318;border-color:#f3c1bd;}
-@media (prefers-color-scheme:dark){.chip.ok{background:#122b1d;color:#7ce0a8;border-color:#1d4a31;}
-  .chip.bad{background:#33191a;color:#fda29b;border-color:#5c2626;}}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;}
-.tile{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card);}
+/* 顶部操作栏 */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;
+  padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);}
+.topbar .logo{font-weight:700;font-size:15px;}
+.topbar .sub{color:var(--muted);font-size:12px;margin-right:auto;}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--text);
+  border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff;}
+.btn:hover{filter:brightness(.97);}
+.wrap{max-width:1200px;margin:0 auto;padding:16px;}
+/* 上传区 */
+.drop{border:1.5px dashed var(--line);border-radius:var(--r);background:var(--card);
+  padding:22px;text-align:center;cursor:pointer;margin-bottom:16px;}
+.drop.over{border-color:var(--blue);background:var(--blue-soft);}
+.drop b{display:block;font-size:14px;}
+.drop span{color:var(--muted);font-size:12px;}
+.opts{display:flex;gap:10px;justify-content:center;margin-top:12px;flex-wrap:wrap;}
+.opt{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);cursor:pointer;}
+.opt input{accent-color:var(--blue);}
+/* 卡片网格 */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--sh);overflow:hidden;}
+/* 每卡顶部一行操作栏 */
+.tile .bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);}
+.tile .name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;margin-right:auto;}
+.tile .op{border:0;background:transparent;color:var(--muted);cursor:pointer;
+  font-size:12px;padding:4px 6px;border-radius:6px;text-decoration:none;}
+.tile .op:hover{background:var(--blue-soft);color:var(--blue);}
 .tile .img{aspect-ratio:1;display:flex;align-items:center;justify-content:center;
-  background:repeating-conic-gradient(#d8dbe1 0% 25%,#fff 0% 50%) 50%/18px 18px;}
-@media (prefers-color-scheme:dark){.tile .img{background:repeating-conic-gradient(#2a2e36 0% 25%,#181b21 0% 50%) 50%/18px 18px;}}
+  background:repeating-conic-gradient(#e5e6eb 0% 25%,#fff 0% 50%) 50%/16px 16px;}
+@media (prefers-color-scheme:dark){.tile .img{background:repeating-conic-gradient(#2b2b2e 0% 25%,#232324 0% 50%) 50%/16px 16px;}}
 .tile .img img{max-width:100%;max-height:100%;}
-.tile .bar{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;gap:8px;}
-.tile .name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.tile .edit{background:var(--blue-soft);color:var(--blue);border:0;border-radius:8px;
-  padding:5px 10px;font-size:12.5px;cursor:pointer;white-space:nowrap;}
-.tile .edit:disabled{opacity:.5;}
-.editbox{padding:0 12px 12px;display:none;}
+.editbox{padding:10px;display:none;border-top:1px solid var(--line);}
 .editbox.open{display:block;}
-.editbox input{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;
+.editbox input{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px;
   background:var(--bg);color:var(--text);font-size:13px;}
-.editbox button{margin-top:8px;background:var(--blue);color:#fff;border:0;border-radius:8px;
-  padding:6px 12px;font-size:13px;cursor:pointer;}
-h2{font-size:15px;margin:0 0 12px;}
-.muted{color:var(--muted);font-size:13px;}
-</style></head><body><div class="wrap">
-<header><h1>layerize 图层画布</h1><span class="sub">把一张扁平图拆成可编辑的图层</span></header>
-
-<div class="card">
-  <div class="drop" id="drop"><div class="ico">🖼️</div><b>点击或拖拽上传图片</b>
-    <span>支持 png / jpg，生图模型的产出也可以</span></div>
-  <input type="file" id="file" accept="image/*" hidden>
-  <div class="opts">
-    <label class="opt"><input type="checkbox" id="fillOn" checked>
-      <span><b>补全背景</b><i>主体挡住的地方，自动补成连贯背景</i></span></label>
-    <label class="opt"><input type="checkbox" id="elemAuto">
-      <span><b>拆成多个元件</b><i>把前景拆成独立小层，方便单独移动</i></span></label>
+.editbox .row{display:flex;gap:8px;margin-top:8px;}
+/* loading 遮罩 */
+.loading{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;}
+.loading[hidden]{display:none;}
+.spin{width:42px;height:42px;border:4px solid rgba(255,255,255,.25);
+  border-top-color:#fff;border-radius:50%;animation:sp 0.9s linear infinite;}
+@keyframes sp{to{transform:rotate(360deg)}}
+.loading .txt{color:#fff;font-size:15px;}
+.loading .time{color:rgba(255,255,255,.7);font-size:13px;}
+/* 大图查看 */
+.lightbox{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.8);
+  display:flex;align-items:center;justify-content:center;cursor:zoom-out;}
+.lightbox[hidden]{display:none;}
+.lightbox img{max-width:92%;max-height:92%;border-radius:8px;}
+.empty{color:var(--muted);text-align:center;padding:40px 0;font-size:13px;}
+</style></head><body>
+<div class="topbar">
+  <span class="logo">layerize</span><span class="sub">图层画布</span>
+  <button class="btn" id="pick">上传图片</button>
+  <button class="btn primary" id="run" disabled>拆分图层</button>
+</div>
+<div class="wrap">
+  <div class="drop" id="drop"><b>点击或拖拽图片到此处</b>
+    <span>png / jpg · 生图模型的产出也可以</span>
+    <div class="opts">
+      <label class="opt"><input type="checkbox" id="fillOn" checked>补全背景</label>
+      <label class="opt"><input type="checkbox" id="elemAuto">拆成多个元件</label>
+    </div>
   </div>
-  <button class="go" id="run">开始分层</button>
-  <p class="muted" id="status" style="margin:10px 0 0"></p>
+  <input type="file" id="file" accept="image/*" hidden>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty">上传图片后点「拆分图层」</div>
 </div>
-
-<div class="card" id="result" hidden>
-  <h2>验收</h2>
-  <div class="chips" id="chips"></div>
-  <h2>图层（点「编辑」只改这一层）</h2>
-  <div class="grid" id="layers"></div>
+<div class="loading" id="loading" hidden>
+  <div class="spin"></div><div class="txt" id="ltxt">处理中…</div>
+  <div class="time" id="ltime">0s</div>
 </div>
-</div>
+<div class="lightbox" id="lightbox" hidden><img id="lbimg"></div>
 <script>
 const $=id=>document.getElementById(id);
-let imgData=null;
-$("drop").onclick=()=>$("file").click();
+let imgData=null,lastRun=null,timer=null;
+function showLoad(t){$("loading").hidden=false;$("ltxt").textContent=t;
+  let s=0;$("ltime").textContent="0s";clearInterval(timer);
+  timer=setInterval(()=>{$("ltime").textContent=(++s)+"s";},1000);}
+function hideLoad(){$("loading").hidden=true;clearInterval(timer);}
+$("pick").onclick=()=>$("file").click();
+$("drop").onclick=e=>{if(!e.target.closest(".opt"))$("file").click();};
 $("drop").ondragover=e=>{e.preventDefault();$("drop").classList.add("over");};
 $("drop").ondragleave=()=>$("drop").classList.remove("over");
 $("drop").ondrop=e=>{e.preventDefault();$("drop").classList.remove("over");
   if(e.dataTransfer.files[0])load(e.dataTransfer.files[0]);};
 $("file").onchange=e=>{if(e.target.files[0])load(e.target.files[0]);};
 function load(f){imgData=f;$("drop").querySelector("b").textContent="已选："+f.name;
-  $("status").textContent="";$("result").hidden=true;}
+  $("run").disabled=false;$("empty").style.display="block";}
 $("run").onclick=async()=>{
-  if(!imgData){$("status").textContent="先选一张图";return;}
+  if(!imgData)return;
   const b64=await new Promise(r=>{const fr=new FileReader();
     fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(imgData);});
-  $("run").disabled=true;$("status").textContent="分层中…（抠图约 15 秒，补全背景更久）";
+  showLoad("拆分图层中…抠图约 15 秒，补全更久");
   try{
     const res=await fetch("/run",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({image_b64:b64,
         fill:$("fillOn").checked?"auto":"none",
         elements:$("elemAuto").checked?"auto":"single"})});
-    render(await res.json());
-  }catch(e){$("status").textContent="失败："+e;}
-  finally{$("run").disabled=false;}
+    lastRun=await res.json();render(lastRun);
+  }catch(e){$("empty").textContent="失败："+e;$("empty").style.display="block";}
+  finally{hideLoad();}
 };
-function chip(ok,label){return `<span class="chip ${ok?"ok":"bad"}">${ok?"✓":"✕"} ${label}</span>`;}
-function render(j){
-  const r=j.report||{};
-  const unedited=r.composite_psnr_unedited_db;
-  $("status").textContent=j.exit===0?"完成，四判据全绿":(j.exit===1?"完成（有降级，见下方标记）":"失败");
-  $("chips").innerHTML=
-    chip(unedited>=45,"背景没被改坏")+chip(!!r.isolation_ok,"层与层不串")+
-    chip((r.bg_hole_ratio||0)===0,"背景无空洞")+chip(!!r.psd_roundtrip_ok,"PSD 可回读");
-  $("result").hidden=false;
-  const g=$("layers");g.innerHTML="";
-  const add=(url,name,editable,orig)=>{
-    const d=document.createElement("div");d.className="tile";
-    d.innerHTML=`<div class="img"><img src="${url}"></div>
-      <div class="bar"><span class="name">${name}</span>
-      ${editable?'<button class="edit">编辑</button>':""}</div>
-      <div class="editbox"><input placeholder="例：把木牌文字改成 HELLO">
-      <button>应用</button></div>`;
-    if(editable){
-      const box=d.querySelector(".editbox");
-      d.querySelector(".edit").onclick=()=>box.classList.toggle("open");
-      box.querySelector("button").onclick=async()=>{
-        const p=box.querySelector("input").value.trim();if(!p)return;
-        const btn=box.querySelector("button");btn.disabled=true;
-        const r2=await fetch("/edit",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({run_id:j.run_id,layer:(orig||name),prompt:p})});
-        const e=await r2.json();
-        if(e.url){d.querySelector(".img img").src=e.url;d.querySelector(".name").textContent=name+" · 已编辑";}
-        else{$("status").textContent="编辑未通过校验，未应用";}
-        btn.disabled=false;
-      };
-    }
-    g.appendChild(d);
+function tile(url,name,editable,editKey){
+  const d=document.createElement("div");d.className="tile";
+  d.innerHTML=`<div class="bar"><span class="name">${name}</span>
+    <button class="op" data-a="view">查看</button>
+    ${editable?'<button class="op" data-a="edit">编辑</button>':""}
+    <a class="op" href="${url}" download="${editKey}">下载</a></div>
+    <div class="img"><img src="${url}"></div>
+    ${editable?'<div class="editbox"><input placeholder="例：把木牌文字改成 HELLO"><div class="row"><button class="btn primary" data-a="apply">应用</button><button class="btn" data-a="cancel">取消</button></div></div>':""}`;
+  d.querySelector('[data-a=view]').onclick=()=>{$("lbimg").src=url;$("lightbox").hidden=false;};
+  if(!editable)return d;
+  const box=d.querySelector(".editbox");
+  d.querySelector('[data-a=edit]').onclick=()=>box.classList.toggle("open");
+  d.querySelector('[data-a=cancel]').onclick=()=>box.classList.remove("open");
+  d.querySelector('[data-a=apply]').onclick=async()=>{
+    const p=box.querySelector("input").value.trim();if(!p)return;
+    showLoad("编辑该层中…");
+    try{
+      const r=await fetch("/edit",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({run_id:lastRun.run_id,layer:editKey,prompt:p})});
+      const e=await r.json();
+      if(e.url){d.querySelector(".img img").src=e.url;
+        d.querySelector(".name").textContent=name+" · 已编辑";
+        d.querySelector("a").href=e.url;d.querySelector("a").download=editKey;
+        box.classList.remove("open");}
+      else{$("empty").textContent="编辑未通过校验，未应用";$("empty").style.display="block";}
+    }finally{hideLoad();}
   };
-  if(j.composite)add(j.composite,"合成预览",false);
-  (j.layers||[]).forEach(L=>add(L.url,L.name.replace(/^layer_\\d_/,""),true,L.name));
+  return d;
 }
+function render(j){
+  const g=$("grid");g.innerHTML="";$("empty").style.display="none";
+  if(j.composite)g.appendChild(tile(j.composite,"合成预览",false,"composite.png"));
+  (j.layers||[]).forEach(L=>{
+    g.appendChild(tile(L.url,L.name.replace(/^layer_\\d_/,""),true,L.name));});
+}
+$("lightbox").onclick=()=>$("lightbox").hidden=true;
 </script></body></html>"""
 
 
